@@ -258,8 +258,14 @@ identity_jwt = object({
 - An alias behind an integration needs `lambda_qualifier` as well as the alias's invoke ARN. A
   permission on the unqualified function does not cover an invoke of `function:<name>:<alias>`, so
   without it every request is a 500 with `Invalid permissions on Lambda function` in the access log.
-  `lambda-api` publishes the matching triple as its `http_api_integration` output. Setting or
-  changing `lambda_qualifier` replaces the permission, a moment with no permission at all.
+  `lambda-api` publishes the matching fields as its `http_api_integration` output.
+  `lambda_qualifier` is ForceNew on the permission: setting or changing it later replaces the
+  permission, a moment with no permission at all, so set it from the first apply.
+- The permission's `statement_id` stays stable as integrations are added. The default integration,
+  or the only one, uses `lambda_permission_statement_id` itself, and the others append `-<key>`. An
+  entry's own `lambda_permission_statement_id` overrides both. When moving a function from another
+  configuration onto this module, pin an id that differs from the old permission's. The new grant is
+  then created alongside the old one instead of colliding with it, and invokes never lapse.
 - API Gateway's native JWT authorizer rejects any bearer that is not a JWT before the request reaches
   anything of ours, so an agent API key gets a 401 the backend never sees and no module input can
   change that. Admitting API keys at the gateway needs a REQUEST authorizer, which is what
