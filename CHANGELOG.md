@@ -7,6 +7,19 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## Unreleased
+
+### `ses-mail-domain`: a new module for one domain's SES mail DNS
+
+A new module, so **no plan change** for any existing consumer. It verifies a domain identity with
+Easy DKIM and a custom MAIL FROM (`mail.<domain>` by default), and describes the MAIL FROM MX and
+SPF, an apex SPF of `amazonses.com` plus `spf_includes`, DMARC (`p=none` with reports to
+`dmarc@<domain>` by default) and an apex MX to `inbound-smtp.<region>.amazonaws.com` behind
+`apex_mx_enabled`. `record_mode` decides what it writes through the required `aws.records`
+provider: `all`, `dkim_only` (the three `_domainkey` CNAMEs, for a zone owned elsewhere that grants
+a DKIM-only writer role) or `none`. Every record is also an output, and `external_records` collects
+the ones it did not write for the zone owner to keep as data. `ses-identity` is unchanged.
+
 ## 2.45.0
 
 Targets 2.45.0.
