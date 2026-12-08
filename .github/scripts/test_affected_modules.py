@@ -244,6 +244,27 @@ def test_the_node_flag_follows_its_module(repo):
     assert run(repo, base, head)["node"] == "true"
 
 
+def test_the_python_flag_follows_its_module(repo):
+    """The pytest suite belongs to ses-forwarder and runs only when it is affected."""
+    (repo / ".git" / "info" / "exclude").write_text("outputs.txt\nsummary.md\n", encoding="utf-8")
+    base, head = commit(
+        repo,
+        {
+            "modules/ses-forwarder/main.tf": 'resource "null_resource" "a" {}\n',
+            "modules/ses-forwarder/tests/basic.tftest.hcl": 'run "ok" {\n  command = plan\n}\n',
+        },
+    )
+    result = run(repo, base, head)
+    assert result["python"] == "true"
+    assert result["node"] == "false"
+
+    base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
+    assert run(repo, base, head)["python"] == "false"
+
+    base, head = commit(repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"})
+    assert run(repo, base, head)["python"] == "true"
+
+
 def test_an_empty_diff_affects_nothing(repo):
     """Base equal to head is a known diff of zero files, not an unknown one."""
     head = git(repo, "rev-parse", "HEAD")
@@ -254,6 +275,7 @@ def test_an_empty_diff_affects_nothing(repo):
     assert result["all"] == "false"
     assert result["any"] == "false"
     assert result["node"] == "false"
+    assert result["python"] == "false"
 
 
 def test_an_empty_base_yields_every_module(repo):

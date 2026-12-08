@@ -1,0 +1,113 @@
+mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+}
+
+variables {
+  name                 = "webbpulse-mail"
+  mail_bucket_name     = "webbpulse-mail-inbound"
+  from_address         = "forwarder@webbpulse.com"
+  from_label           = "webbpulse"
+  default_destinations = ["personal@gmail.com"]
+}
+
+run "a_label_that_would_break_the_quoted_from_is_rejected" {
+  command = plan
+
+  variables {
+    from_label = "web\"bpulse"
+  }
+
+  expect_failures = [var.from_label]
+}
+
+run "an_empty_label_is_rejected" {
+  command = plan
+
+  variables {
+    from_label = "  "
+  }
+
+  expect_failures = [var.from_label]
+}
+
+run "a_from_address_must_be_one_address" {
+  command = plan
+
+  variables {
+    from_address = "Forwarder <forwarder@webbpulse.com>"
+  }
+
+  expect_failures = [var.from_address]
+}
+
+run "a_route_key_must_be_an_address_or_a_domain" {
+  command = plan
+
+  variables {
+    routes = { "webbpulse.com" = ["personal@gmail.com"] }
+  }
+
+  expect_failures = [var.routes]
+}
+
+run "a_route_destination_must_be_an_address" {
+  command = plan
+
+  variables {
+    routes = { "@webbpulse.com" = ["not an address"] }
+  }
+
+  expect_failures = [var.routes]
+}
+
+run "a_default_destination_must_be_an_address" {
+  command = plan
+
+  variables {
+    default_destinations = ["gmail"]
+  }
+
+  expect_failures = [var.default_destinations]
+}
+
+run "an_empty_default_is_allowed" {
+  command = plan
+
+  variables {
+    default_destinations = []
+  }
+}
+
+run "the_size_limit_cannot_exceed_what_ses_v2_accepts" {
+  command = plan
+
+  variables {
+    max_message_bytes = 41943041
+  }
+
+  expect_failures = [var.max_message_bytes]
+}
+
+run "the_prefix_must_not_widen_the_grant" {
+  command = plan
+
+  variables {
+    mail_object_prefix = "inbound/*"
+  }
+
+  expect_failures = [var.mail_object_prefix]
+}
+
+run "a_receipt_rule_arn_must_name_a_rule" {
+  command = plan
+
+  variables {
+    receipt_rule_arn = "arn:aws:ses:us-west-2:123456789012:receipt-rule-set/inbound"
+  }
+
+  expect_failures = [var.receipt_rule_arn]
+}

@@ -10,8 +10,9 @@ module still runs whoever embeds it.
 
 The resulting module set drives three matrices: the directories to validate
 (each affected module plus its examples, minus the ones needing a caller supplied
-provider alias), the modules to test, and whether the node suite has to run. A
-base that cannot be resolved is reported as unknown, which yields every module.
+provider alias), the modules to test, and whether the node and python suites have
+to run. A base that cannot be resolved is reported as unknown, which yields every
+module.
 """
 
 import argparse
@@ -35,6 +36,9 @@ FULL_PATHS = (
 
 NODE_MODULE = "staging-access-gate"
 """The one module carrying a node suite alongside its terraform tests."""
+
+PYTHON_MODULE = "ses-forwarder"
+"""The one module carrying a pytest suite alongside its terraform tests."""
 
 RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.\.[^"]*)"\s*$')
 """A module block pointing at a sibling directory rather than the registry."""
@@ -221,7 +225,7 @@ def attribute(paths, modules, examples):
 
 
 def select_directories(affected, modules, examples, repo_root):
-    """The validate directories, test modules and node flag for an affected set.
+    """The validate directories, test modules, node flag and python flag for an affected set.
 
     A module is validated and tested when it is affected; an example is validated
     when its owning module is. The skip list drops the directories that cannot
@@ -248,7 +252,8 @@ def select_directories(affected, modules, examples, repo_root):
     ]
 
     node = NODE_MODULE in affected
-    return validate, tests, node
+    python = PYTHON_MODULE in affected
+    return validate, tests, node, python
 
 
 def untested_modules(repo_root, modules):
@@ -260,7 +265,7 @@ def untested_modules(repo_root, modules):
     ]
 
 
-def render_summary(attribution, reason, affected, all_flag, validate, tests, node):
+def render_summary(attribution, reason, affected, all_flag, validate, tests, node, python):
     """The `$GITHUB_STEP_SUMMARY` markdown: the verdict, then path to modules."""
     lines = ["## Affected modules", "", reason, ""]
     lines.append("| Field | Value |")
@@ -270,6 +275,7 @@ def render_summary(attribution, reason, affected, all_flag, validate, tests, nod
     lines.append(f"| validate | {len(validate)} directories |")
     lines.append(f"| test | {len(tests)} modules |")
     lines.append(f"| node | `{str(node).lower()}` |")
+    lines.append(f"| python | `{str(python).lower()}` |")
     lines.append("")
 
     if attribution:
@@ -366,7 +372,7 @@ def main(argv=None):
             reason = f"No module is affected by the {len(paths)} changed file(s)."
 
     affected = [module for module in modules if module in affected_set]
-    validate, tests, node = select_directories(affected_set, modules, examples, repo_root)
+    validate, tests, node, python = select_directories(affected_set, modules, examples, repo_root)
 
     values = {
         "modules": json.dumps(affected),
@@ -375,15 +381,16 @@ def main(argv=None):
         "validate": json.dumps(validate),
         "test": json.dumps(tests),
         "node": str(bool(node)).lower(),
+        "python": str(bool(python)).lower(),
         "reason": reason,
     }
 
-    summary = render_summary(attribution, reason, affected, all_flag, validate, tests, node)
+    summary = render_summary(attribution, reason, affected, all_flag, validate, tests, node, python)
     write_outputs(values, summary)
 
     print(reason)
     print(f"modules={values['modules']}")
-    print(f"all={values['all']} any={values['any']} node={values['node']}")
+    print(f"all={values['all']} any={values['any']} node={values['node']} python={values['python']}")
     print(f"validate: {len(validate)} directories")
     print(f"test: {len(tests)} modules")
     return 0
