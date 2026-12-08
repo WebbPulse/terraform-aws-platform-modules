@@ -744,9 +744,95 @@ variable "users_table_stream_arn" {
 }
 
 variable "identity_function_name" {
-  description = "Name or ARN of the identity Lambda the users table stream is mapped to, usually module.lambda_domain[\"identity\"].function_name. Required when users_stream_enabled is true and ignored otherwise. This module owns the identity function's grants and environment but not the function itself, so the target arrives as a name rather than being created here."
-  type        = string
-  default     = null
+  description = <<-EOT
+    Name or ARN of the Lambda the users table stream is mapped to. Required when users_stream_enabled
+    is true and ignored otherwise. This module owns the identity function's grants and environment
+    but not the function itself, so the target arrives as a string rather than being created here.
+
+    Any form CreateEventSourceMapping takes works: a bare name such as
+    module.lambda_domain["identity"].function_name, an unqualified function ARN, or a qualified
+    alias ARN such as the lambda-api module's worker_alias_arn. A qualified target moves with each
+    deploy of the alias instead of invoking $LATEST. To qualify a bare name or an unqualified ARN,
+    set identity_function_qualifier instead of building the string by hand.
+  EOT
+
+  type    = string
+  default = null
+}
+
+variable "identity_function_qualifier" {
+  description = <<-EOT
+    Alias or version appended to identity_function_name as name:qualifier, so the users stream
+    mapping invokes that alias rather than the unqualified function. Null, the default, leaves the
+    target exactly as identity_function_name gives it, so an existing consumer sees no plan change.
+    Leave it null when identity_function_name is already a qualified ARN.
+  EOT
+
+  type    = string
+  default = null
+
+  validation {
+    condition     = var.identity_function_qualifier == null || can(regex("^(\\$LATEST|[A-Za-z0-9_-]{1,128})$", coalesce(var.identity_function_qualifier, "-")))
+    error_message = "identity_function_qualifier must be an alias name, a version number or $LATEST: up to 128 letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition     = var.identity_function_qualifier == null || !can(regex(":function:[^:]+:[^:]+$", coalesce(var.identity_function_name, "-")))
+    error_message = "identity_function_name is already a qualified ARN, so identity_function_qualifier would qualify it twice. Set one or the other."
+  }
+}
+
+variable "users_stream_lwa_pass_through_enabled" {
+  description = <<-EOT
+    Whether identity_environment carries AWS_LWA_PASS_THROUGH_PATH alongside the other users stream
+    variables. True, the default, keeps today's behaviour, where the stream invokes the API function
+    and the Lambda Web Adapter in it posts each batch to users_stream_events_path. Set it false when
+    the stream targets a worker that handles events itself rather than through the adapter, such as
+    the lambda-api module's worker alias: identity_environment is merged into the API function, and
+    pass through there would send any non-HTTP invocation to the purge route. IDENTITY_EVENTS_PATH
+    and IDENTITY_USERS_KEY_ATTRIBUTE are emitted either way. Read only when users_stream_enabled is
+    true.
+  EOT
+
+  type    = bool
+  default = true
+}
+
+variable "additional_identity_roles" {
+  description = <<-EOT
+    Further roles that receive the grants identity_role_name receives, keyed by a stable name that
+    becomes part of each inline policy name: identity-<key>-tables, identity-<key>-signing,
+    identity-<key>-mfa and identity-<key>-users-stream. This is how a product built on the lambda-api
+    module grants its <app>-api and <app>-worker roles, typically as { api = { role_name = ... },
+    worker = { role_name = ..., users_stream = true } }. Empty, the default, creates nothing.
+
+    Per entry:
+      role_name     required, the role name an aws_iam_role_policy takes; may be unknown at plan time
+      users_stream  true moves the users stream read grant from identity_role_name to this role, for
+                    the role of the function the mapping targets; at most one entry may set it
+
+    The policies count off attach_role_policies and the map's keys, both known at plan time, so a
+    role_name that is still to be created does not break the plan. The signing and MFA keys need no
+    change: their key policies already delegate to IAM through the account root statement, so the
+    inline policies alone are enough. Do not repeat identity_role_name here.
+  EOT
+
+  type = map(object({
+    role_name    = string
+    users_stream = optional(bool, false)
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = length([for key, role in var.additional_identity_roles : key if role.users_stream]) <= 1
+    error_message = "At most one additional_identity_roles entry may set users_stream. The mapping targets one function, and only that function's role reads the stream."
+  }
+
+  validation {
+    condition     = alltrue([for key in keys(var.additional_identity_roles) : can(regex("^[A-Za-z0-9_+=,.@-]{1,40}$", key))])
+    error_message = "additional_identity_roles keys become part of inline policy names, so each must be 1 to 40 characters of letters, digits and _+=,.@-."
+  }
 }
 
 variable "users_key_attribute" {

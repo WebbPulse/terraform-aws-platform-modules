@@ -2,7 +2,7 @@ resource "aws_lambda_event_source_mapping" "users_purge" {
   count = var.users_stream_enabled ? 1 : 0
 
   event_source_arn  = var.users_table_stream_arn
-  function_name     = var.identity_function_name
+  function_name     = local.users_stream_function_name
   starting_position = var.users_stream_starting_position
 
   batch_size                         = var.users_stream_batch_size
@@ -32,11 +32,14 @@ resource "aws_lambda_event_source_mapping" "users_purge" {
     }
   }
 
-  depends_on = [aws_iam_role_policy.users_stream]
+  depends_on = [
+    aws_iam_role_policy.users_stream,
+    aws_iam_role_policy.additional_role_users_stream,
+  ]
 }
 
 resource "aws_iam_role_policy" "users_stream" {
-  count = var.users_stream_enabled && var.attach_role_policies ? 1 : 0
+  count = var.users_stream_enabled && var.attach_role_policies && local.users_stream_on_identity_role ? 1 : 0
 
   name   = "identity-users-stream"
   role   = var.identity_role_name

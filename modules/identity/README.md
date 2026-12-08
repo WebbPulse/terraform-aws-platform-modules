@@ -162,7 +162,10 @@ Land the tables first and add `oauth_server_mcp_resource_url` once the compositi
 | `discovery_document_attempts` | One second attempts before the poll fails the apply. | `60` |
 | `users_stream_enabled` | Plan time known switch for the purge wiring. `false` creates no mapping, no grant and no pass through variables. Requires `attach_role_policies`. | `false` |
 | `users_table_stream_arn` | Users table stream the purge mapping reads. Required when `users_stream_enabled` is true. | `null` |
-| `identity_function_name` | Identity Lambda the mapping targets. Required when `users_stream_enabled` is true. | `null` |
+| `identity_function_name` | Lambda the mapping targets: a name, an unqualified ARN or an alias ARN such as `lambda-api`'s `worker_alias_arn`. Required when `users_stream_enabled` is true. | `null` |
+| `identity_function_qualifier` | Alias or version appended to `identity_function_name` as `name:qualifier`. Not with an already qualified ARN. | `null` |
+| `users_stream_lwa_pass_through_enabled` | Emit `AWS_LWA_PASS_THROUGH_PATH` in `identity_environment`. Set false when the stream targets a worker that is not behind the Lambda Web Adapter. | `true` |
+| `additional_identity_roles` | Map of a stable key to `{ role_name, users_stream }`: further roles, such as `lambda-api`'s `<app>-api` and `<app>-worker`, that get the table, signing and MFA grants. The one entry with `users_stream = true` also takes the stream read grant from `identity_role_name`. | `{}` |
 | `users_key_attribute` | Users table hash key attribute the deleted id is read from. Reaches the app as `IDENTITY_USERS_KEY_ATTRIBUTE`. | `"id"` |
 | `users_stream_batch_size` | Stream records per invocation. | `10` |
 | `users_stream_batching_window_seconds` | How long the mapping waits to fill a batch. | `5` |
@@ -238,6 +241,8 @@ additional_table_grants = map(object({
 | `audience` | The audience, echoed back. |
 | `users_stream_event_source_mapping_uuid` | UUID of the users table stream mapping, null when `users_stream_enabled` is false. |
 | `users_stream_policy_json` | The stream read grant as a policy document, null when `users_stream_enabled` is false. |
+| `users_stream_function_name` | The target the mapping was given, qualifier included. Null when `users_stream_enabled` is false. |
+| `users_stream_event_source_mapping_function_arn` | The function or alias ARN Lambda resolved for the mapping. Null when `users_stream_enabled` is false. |
 | `oauth_server_enabled` | Whether the authorization server tables exist, echoed back. |
 | `oauth_server_table_names` | Logical key to full table name for the three server tables only, empty when the switch is off. |
 | `consent_user_index_name` | Name of the `oauth-consents` index keyed by `user_id`, which `DynamoConsentStore` takes as `user_index`. Null when the switch is off. |
@@ -312,6 +317,51 @@ module "identity" {
 `identity_environment` then carries `AWS_LWA_PASS_THROUGH_PATH`, `IDENTITY_EVENTS_PATH` and
 `IDENTITY_USERS_KEY_ATTRIBUTE` on top of what it already carried, so the function picks the route up
 from the same merge it already does.
+
+## Granting the lambda-api roles
+
+A product built on the `lambda-api` module runs its API and its worker under two roles, `<app>-api`
+and `<app>-worker`. `additional_identity_roles` gives each of them the grants `identity_role_name`
+gets: the table grant, the signing grant, and the MFA grant when that key exists. Each entry's inline
+policies are named `identity-<key>-tables`, `identity-<key>-signing`, `identity-<key>-mfa` and, for
+the stream role, `identity-<key>-users-stream`. The policies count off `attach_role_policies` and
+the map's keys, so a role created in the same apply does not make the plan fail. The KMS key
+policies are untouched: they already delegate to IAM through the account root statement, so the
+inline policies are enough.
+
+```hcl
+  additional_identity_roles = {
+    api    = { role_name = "${local.prefix}-api" }
+    worker = { role_name = "${local.prefix}-worker", users_stream = true }
+  }
+```
+
+## Moving the users stream to a worker alias
+
+By default the mapping targets the unqualified identity function and the Lambda Web Adapter in that
+function posts each batch to `users_stream_events_path`. To have the `lambda-api` worker's alias
+process the purge instead:
+
+```hcl
+  identity_function_name                = module.api_lambda.worker_alias_arn
+  users_stream_lwa_pass_through_enabled = false
+
+  additional_identity_roles = {
+    worker = { role_name = "${local.prefix}-worker", users_stream = true }
+  }
+```
+
+The plan then shows the mapping's `function_name` updated in place, which keeps the stream's
+position; `identity-worker-tables`, `identity-worker-signing` and `identity-worker-users-stream`
+created on the worker role; `identity-users-stream` destroyed on `identity_role_name`; and
+`AWS_LWA_PASS_THROUGH_PATH` gone from `identity_environment`, so the API function stops routing
+non-HTTP invocations to the purge route. The mapping depends on the new grant, so the worker can
+read the stream before the mapping points at it. A worker built from `name` plus an alias can use
+`identity_function_qualifier` instead of the alias ARN. Every default leaves today's plan unchanged.
+
+The worker's handler must serve the purge itself, reading `IDENTITY_USERS_KEY_ATTRIBUTE` from its
+own environment. Those variables are still in `identity_environment`; merge it into the worker's
+environment as well as the API's.
 
 ## Gotchas
 

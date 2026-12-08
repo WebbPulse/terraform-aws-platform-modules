@@ -7,6 +7,34 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## Unreleased
+
+### `lambda-event-source`: new module
+
+Event source mappings from SQS queues, DynamoDB streams and Kinesis streams to a function or a
+qualified alias ARN, one call taking a map of sources. Each mapping gets partial batch responses by
+default, filter patterns, batch size and window, and on a stream the starting position, bisection,
+bounded retries, record age, `parallelization_factor`, `tumbling_window_in_seconds` and an SQS or
+SNS on failure destination. On SQS, `maximum_concurrency` sets the mapping's `scaling_config` and is
+the recommended cap on a worker's concurrency; a stream consumer is capped with the worker's
+reserved concurrency and `parallelization_factor` instead. A least privilege inline policy per
+mapping is attached to `role_name` and ordered before the mapping. Built for the `lambda-api`
+worker alias.
+
+### `identity`: alias targets for the users stream, and grants for the lambda-api roles
+
+**No plan change** with the defaults: plans of the WebbPulse-Terraform, CarModPicker and Standupless
+identity blocks are byte identical before and after. `identity_function_qualifier` (default null)
+appends an alias to `identity_function_name`, which already accepts an alias ARN, so the users stream
+mapping can follow the `lambda-api` worker alias. `users_stream_lwa_pass_through_enabled` (default
+true) leaves `AWS_LWA_PASS_THROUGH_PATH` out of `identity_environment` when false, for a stream that
+no longer goes through the API function's adapter. `additional_identity_roles` (default empty)
+attaches the table, signing and MFA grants to further roles, the `<app>-api` and `<app>-worker`
+roles a `lambda-api` product runs under, and the one entry with `users_stream = true` takes the
+stream read grant from `identity_role_name`. New outputs `users_stream_function_name` and
+`users_stream_event_source_mapping_function_arn`. Moving a stream to the worker is an in-place
+update of the mapping; the identity README has the three lines to change.
+
 ## 2.47.0
 
 Targets 2.47.0.

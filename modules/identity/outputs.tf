@@ -142,8 +142,18 @@ output "users_stream_event_source_mapping_uuid" {
   value       = one(aws_lambda_event_source_mapping.users_purge[*].uuid)
 }
 
+output "users_stream_function_name" {
+  description = "The target the users stream mapping invokes, as passed to it: identity_function_name, with :identity_function_qualifier appended when that is set. Null when users_stream_enabled is false."
+  value       = var.users_stream_enabled ? local.users_stream_function_name : null
+}
+
+output "users_stream_event_source_mapping_function_arn" {
+  description = "ARN of the function or alias the users stream mapping invokes, as Lambda resolved it, null when users_stream_enabled is false. A qualified ARN here confirms the mapping follows an alias rather than the unqualified function."
+  value       = one(aws_lambda_event_source_mapping.users_purge[*].function_arn)
+}
+
 output "users_stream_policy_json" {
-  description = "IAM policy document granting the four dynamodb stream read actions on the users table stream, null when users_stream_enabled is false. Already attached to identity_role_name when attach_role_policies is true; this output is for a consumer composing one inline policy out of several statements or attaching it to a role the module was not told about."
+  description = "IAM policy document granting the four dynamodb stream read actions on the users table stream, null when users_stream_enabled is false. Already attached when attach_role_policies is true, to the additional_identity_roles entry that sets users_stream or otherwise to identity_role_name; this output is for a consumer composing one inline policy out of several statements or attaching it to a role the module was not told about."
   value       = local.users_stream_policy_json
 }
 
