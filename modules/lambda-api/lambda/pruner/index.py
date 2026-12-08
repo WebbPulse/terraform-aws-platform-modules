@@ -51,15 +51,17 @@ def published_versions(function_name):
     return versions
 
 
-def prune(function_name):
-    """Delete every published version older than the newest aliased one and not aliased itself.
+def prune(function_name, keep_versions):
+    """Delete every published version no alias points at, apart from the newest few.
 
-    A version newer than the newest aliased version is kept, because it is a publish whose
-    alias update has not landed yet. A version Lambda refuses to delete because it is in use
-    is recorded as skipped, and one that is already gone is ignored.
+    Kept are: every version an alias points at or routes weight to; every version newer than
+    the newest aliased one, because it is a publish whose alias move has not landed yet; and
+    the newest keep_versions published versions, for rollback. A version Lambda refuses to
+    delete because it is in use is recorded as skipped, and one that is already gone is ignored.
 
     Args:
         function_name: Name of the Lambda function to prune.
+        keep_versions: How many of the newest published versions to keep regardless of aliases.
 
     Returns:
         A dict with the function name and the kept, deleted, skipped and errors lists.
@@ -69,16 +71,21 @@ def prune(function_name):
     """
     result = {"function": function_name, "kept": [], "deleted": [], "skipped": [], "errors": []}
 
-    keep = alias_versions(function_name)
-    numbered = [int(v) for v in keep if v.isdigit()]
-    result["kept"] = sorted(keep)
+    aliased = alias_versions(function_name)
+    numbered = [int(v) for v in aliased if v.isdigit()]
     if not numbered:
+        result["kept"] = sorted(aliased)
         result["skipped"].append("no alias points at a published version")
         return result
 
     newest_aliased = max(numbered)
-    for version in published_versions(function_name):
-        if version in keep or int(version) >= newest_aliased:
+    published = sorted((int(v) for v in published_versions(function_name)), reverse=True)
+    newest = set(published[:keep_versions]) if keep_versions > 0 else set()
+
+    for number in sorted(published):
+        version = str(number)
+        if version in aliased or number > newest_aliased or number in newest:
+            result["kept"].append(version)
             continue
         try:
             lambda_client.delete_function(FunctionName=function_name, Qualifier=version)
@@ -98,8 +105,9 @@ def handler(event, context):
     """Prune each named function and log one JSON summary line.
 
     Args:
-        event: The invocation payload. Its function_names list names the functions to prune;
-            when absent, the comma separated PRUNE_FUNCTION_NAMES environment variable does.
+        event: The invocation payload. Its function_names list names the functions to prune and
+            its keep_versions sets how many newest versions to keep; when absent, the comma
+            separated PRUNE_FUNCTION_NAMES and the PRUNE_KEEP_VERSIONS environment variables do.
         context: The Lambda context object, unused.
 
     Returns:
@@ -111,10 +119,14 @@ def handler(event, context):
         name for name in os.environ.get("PRUNE_FUNCTION_NAMES", "").split(",") if name
     ]
 
+    keep = (event or {}).get("keep_versions")
+    if keep is None:
+        keep = int(os.environ.get("PRUNE_KEEP_VERSIONS", "3"))
+
     results = []
     for name in names:
         try:
-            results.append(prune(name))
+            results.append(prune(name, int(keep)))
         except ClientError as error:
             results.append({"function": name, "errors": [error.response["Error"]["Code"]]})
 

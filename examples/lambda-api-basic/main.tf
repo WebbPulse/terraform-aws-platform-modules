@@ -38,19 +38,6 @@ locals {
   name = "example-production"
 }
 
-resource "aws_iam_role" "api" {
-  name = "${local.name}-api"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "lambda.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-    }]
-  })
-}
-
 resource "aws_iam_policy" "api_tables" {
   name = "${local.name}-api-tables"
 
@@ -67,8 +54,7 @@ resource "aws_iam_policy" "api_tables" {
 module "api_lambda" {
   source = "../../modules/lambda-api"
 
-  function_name = "${local.name}-api"
-  role_arn      = aws_iam_role.api.arn
+  name = local.name
 
   artifact = {
     s3_bucket         = var.artifact_s3_bucket
@@ -77,9 +63,10 @@ module "api_lambda" {
     source_code_hash  = var.artifact_source_code_hash
   }
 
-  policy_arns = {
-    logs   = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-    tables = aws_iam_policy.api_tables.arn
+  api_role = {
+    additional_policy_arns = {
+      tables = aws_iam_policy.api_tables.arn
+    }
   }
 
   environment_variables = {
@@ -90,15 +77,55 @@ module "api_lambda" {
   log_retention_days    = 30
   application_log_level = "INFO"
 
-  worker = {
-    function_name = "${local.name}-worker"
-    handler       = "worker.sh"
-    web_adapter   = true
-    timeout       = 120
-    environment_variables = {
-      AWS_LWA_PASS_THROUGH_PATH = "/events"
+  lambda_permission_statement_id = "AllowHttpApiInvokeLive"
+
+  workers = {
+    events = {
+      handler                        = "worker.sh"
+      web_adapter                    = true
+      timeout                        = 120
+      sqs_visibility_timeout_seconds = 720
+      environment_variables = {
+        AWS_LWA_PASS_THROUGH_PATH = "/events"
+      }
+    }
+    export = {
+      handler                = "app.export.handler"
+      timeout                = 900
+      ephemeral_storage_size = 2048
+      extra_aliases          = ["orders-stream"]
     }
   }
+}
+
+resource "aws_sqs_queue" "events" {
+  name                       = "${local.name}-events"
+  visibility_timeout_seconds = 720
+}
+
+resource "aws_iam_role_policy" "worker_queue" {
+  name = "consume-events"
+  role = module.api_lambda.worker_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+      Resource = aws_sqs_queue.events.arn
+    }]
+  })
+}
+
+resource "aws_lambda_event_source_mapping" "events" {
+  event_source_arn = aws_sqs_queue.events.arn
+  function_name    = module.api_lambda.workers["events"].alias_arn
+
+  scaling_config {
+    maximum_concurrency = 5
+  }
+
+  depends_on = [aws_iam_role_policy.worker_queue]
 }
 
 module "api" {
@@ -118,12 +145,12 @@ output "api_url" {
   value       = module.api.api_url
 }
 
-output "live_version" {
-  description = "Version the live alias points at after this apply."
-  value       = module.api_lambda.version
+output "deploy_targets" {
+  description = "Function name to the aliases the deploy job moves."
+  value       = module.api_lambda.deploy_targets
 }
 
-output "worker_alias_arn" {
-  description = "Where a queue's event source mapping points."
-  value       = module.api_lambda.worker_alias_arn
+output "deploy_policy_json" {
+  description = "Attach to the deploy job's role in the plane that owns it."
+  value       = module.api_lambda.deploy_policy_json
 }

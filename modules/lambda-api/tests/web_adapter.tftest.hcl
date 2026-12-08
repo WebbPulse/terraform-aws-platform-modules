@@ -1,6 +1,5 @@
 variables {
-  function_name = "example-test-api"
-  role_arn      = "arn:aws:iam::123456789012:role/example-test-api"
+  name = "example-test"
 
   artifact = {
     s3_bucket         = "example-test-lambda-artifacts"
@@ -24,17 +23,17 @@ run "the_api_function_runs_run_sh_behind_the_pinned_web_adapter" {
   command = plan
 
   assert {
-    condition     = aws_lambda_function.api.handler == "run.sh"
+    condition     = aws_lambda_function.ci_managed["api"].handler == "run.sh"
     error_message = "The default handler must be the run.sh startup script."
   }
 
   assert {
-    condition     = aws_lambda_function.api.layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28"])
+    condition     = aws_lambda_function.ci_managed["api"].layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28"])
     error_message = "The pinned arm64 Web Adapter layer must be the only layer by default."
   }
 
   assert {
-    condition = aws_lambda_function.api.environment[0].variables == tomap({
+    condition = aws_lambda_function.ci_managed["api"].environment[0].variables == tomap({
       AWS_LAMBDA_EXEC_WRAPPER      = "/opt/bootstrap"
       AWS_LWA_PORT                 = "8080"
       AWS_LWA_READINESS_CHECK_PATH = "/health"
@@ -43,7 +42,7 @@ run "the_api_function_runs_run_sh_behind_the_pinned_web_adapter" {
   }
 
   assert {
-    condition     = aws_lambda_function.api.s3_object_version == null && aws_lambda_function.api.source_code_hash == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    condition     = aws_lambda_function.ci_managed["api"].s3_object_version == null && aws_lambda_function.ci_managed["api"].source_code_hash == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
     error_message = "An empty object version from an unversioned bucket must be dropped, and the hash passed through."
   }
 }
@@ -66,12 +65,12 @@ run "adapter_inputs_and_app_environment_merge" {
   }
 
   assert {
-    condition     = aws_lambda_function.api.layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28", "arn:aws:lambda:us-west-2:123456789012:layer:deps:3"])
+    condition     = aws_lambda_function.ci_managed["api"].layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28", "arn:aws:lambda:us-west-2:123456789012:layer:deps:3"])
     error_message = "Further layers must come after the adapter layer."
   }
 
   assert {
-    condition     = aws_lambda_function.api.environment[0].variables["AWS_LWA_READINESS_CHECK_PATH"] == "/api/health" && aws_lambda_function.api.environment[0].variables["AWS_LWA_ASYNC_INIT"] == "true" && aws_lambda_function.api.environment[0].variables["APP_ENV"] == "test"
+    condition     = aws_lambda_function.ci_managed["api"].environment[0].variables["AWS_LWA_READINESS_CHECK_PATH"] == "/api/health" && aws_lambda_function.ci_managed["api"].environment[0].variables["AWS_LWA_ASYNC_INIT"] == "true" && aws_lambda_function.ci_managed["api"].environment[0].variables["APP_ENV"] == "test"
     error_message = "The adapter settings and the app's own variables must both reach the function."
   }
 }
@@ -85,7 +84,7 @@ run "a_null_layer_arn_turns_the_adapter_off" {
   }
 
   assert {
-    condition     = length(aws_lambda_function.api.layers) == 0 && length(aws_lambda_function.api.environment) == 0
+    condition     = length(aws_lambda_function.ci_managed["api"].layers) == 0 && length(aws_lambda_function.ci_managed["api"].environment) == 0
     error_message = "Without the adapter there must be no layer and no exec wrapper."
   }
 }
@@ -104,23 +103,24 @@ run "a_worker_can_run_behind_the_adapter_too" {
   command = plan
 
   variables {
-    worker = {
-      function_name = "example-test-worker"
-      handler       = "worker.sh"
-      web_adapter   = true
-      environment_variables = {
-        AWS_LWA_PASS_THROUGH_PATH = "/events"
+    workers = {
+      events = {
+        handler     = "worker.sh"
+        web_adapter = true
+        environment_variables = {
+          AWS_LWA_PASS_THROUGH_PATH = "/events"
+        }
       }
     }
   }
 
   assert {
-    condition     = aws_lambda_function.worker[0].layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28"])
+    condition     = aws_lambda_function.ci_managed["events"].layers == tolist(["arn:aws:lambda:us-west-2:753240598075:layer:LambdaAdapterLayerArm64:28"])
     error_message = "A web_adapter worker must get the adapter layer."
   }
 
   assert {
-    condition     = aws_lambda_function.worker[0].environment[0].variables["AWS_LAMBDA_EXEC_WRAPPER"] == "/opt/bootstrap" && aws_lambda_function.worker[0].environment[0].variables["AWS_LWA_PASS_THROUGH_PATH"] == "/events"
+    condition     = aws_lambda_function.ci_managed["events"].environment[0].variables["AWS_LAMBDA_EXEC_WRAPPER"] == "/opt/bootstrap" && aws_lambda_function.ci_managed["events"].environment[0].variables["AWS_LWA_PASS_THROUGH_PATH"] == "/events"
     error_message = "A web_adapter worker must get the exec wrapper and its own pass-through path."
   }
 }
@@ -129,14 +129,15 @@ run "a_plain_worker_gets_no_adapter" {
   command = plan
 
   variables {
-    worker = {
-      function_name = "example-test-worker"
-      handler       = "app.worker.handler"
+    workers = {
+      events = {
+        handler = "app.worker.handler"
+      }
     }
   }
 
   assert {
-    condition     = length(aws_lambda_function.worker[0].layers) == 0 && length(aws_lambda_function.worker[0].environment) == 0
+    condition     = length(aws_lambda_function.ci_managed["events"].layers) == 0 && length(aws_lambda_function.ci_managed["events"].environment) == 0
     error_message = "A worker without web_adapter must get neither the layer nor the exec wrapper."
   }
 }

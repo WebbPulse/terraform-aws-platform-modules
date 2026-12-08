@@ -1,8 +1,9 @@
 data "archive_file" "pruner" {
   count = var.prune_versions ? 1 : 0
 
-  type        = "zip"
-  output_path = "${path.module}/.build/lambda-api-pruner.zip"
+  type             = "zip"
+  output_path      = "${path.module}/.build/lambda-api-pruner.zip"
+  output_file_mode = "0644"
 
   source {
     filename = "index.py"
@@ -48,7 +49,7 @@ resource "aws_lambda_function" "pruner" {
   count = var.prune_versions ? 1 : 0
 
   function_name = local.pruner_function_name
-  description   = "Deletes published versions of ${join(" and ", local.prune_function_names)} older than the version their ${var.alias_name} alias points at."
+  description   = "Deletes published versions of ${var.name} functions that no alias points at, keeping the newest ${var.prune_keep_versions}."
   role          = aws_iam_role.pruner[0].arn
 
   filename         = data.archive_file.pruner[0].output_path
@@ -62,6 +63,7 @@ resource "aws_lambda_function" "pruner" {
   environment {
     variables = {
       PRUNE_FUNCTION_NAMES = join(",", local.prune_function_names)
+      PRUNE_KEEP_VERSIONS  = tostring(var.prune_keep_versions)
     }
   }
 
@@ -75,14 +77,13 @@ resource "aws_lambda_function" "pruner" {
 }
 
 resource "aws_lambda_invocation" "prune" {
-  count = var.prune_versions ? 1 : 0
+  count = var.prune_versions && !local.ci_managed ? 1 : 0
 
   function_name = aws_lambda_function.pruner[0].function_name
-  input         = jsonencode({ function_names = local.prune_function_names })
+  input         = local.prune_input
 
   triggers = {
-    api_version    = aws_lambda_alias.api.function_version
-    worker_version = local.worker_enabled ? aws_lambda_alias.worker[0].function_version : ""
+    for k, a in aws_lambda_alias.terraform_managed : k => a.function_version
   }
 }
 
@@ -90,7 +91,7 @@ resource "aws_cloudwatch_event_rule" "prune" {
   count = var.prune_versions ? 1 : 0
 
   name                = local.pruner_function_name
-  description         = "Runs ${local.pruner_function_name} to catch versions published outside Terraform."
+  description         = "Runs ${local.pruner_function_name} to delete versions no alias points at."
   schedule_expression = var.prune_schedule_expression
 
   tags = local.tags
@@ -102,7 +103,7 @@ resource "aws_cloudwatch_event_target" "prune" {
   rule      = aws_cloudwatch_event_rule.prune[0].name
   target_id = "prune"
   arn       = aws_lambda_function.pruner[0].arn
-  input     = jsonencode({ function_names = local.prune_function_names })
+  input     = local.prune_input
 
   depends_on = [aws_lambda_permission.prune]
 }

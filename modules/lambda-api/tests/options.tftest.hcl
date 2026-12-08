@@ -1,7 +1,6 @@
 variables {
-  function_name = "example-test-api"
-  role_arn      = "arn:aws:iam::123456789012:role/service/example-test-api"
-  handler       = "app.lambda_handler.handler"
+  name    = "example-test"
+  handler = "app.lambda_handler.handler"
 
   artifact = {
     s3_bucket = "example-test-lambda-artifacts"
@@ -27,7 +26,7 @@ run "snapstart_applies_to_published_versions" {
   }
 
   assert {
-    condition     = aws_lambda_function.api.snap_start[0].apply_on == "PublishedVersions"
+    condition     = aws_lambda_function.ci_managed["api"].snap_start[0].apply_on == "PublishedVersions"
     error_message = "snapstart must snapshot published versions."
   }
 }
@@ -93,23 +92,8 @@ run "vpc_config_is_optional_and_reaches_the_function" {
   }
 
   assert {
-    condition     = aws_lambda_function.api.vpc_config[0].subnet_ids == toset(["subnet-0123456789abcdef0"])
+    condition     = aws_lambda_function.ci_managed["api"].vpc_config[0].subnet_ids == toset(["subnet-0123456789abcdef0"])
     error_message = "vpc_config must reach the function."
-  }
-}
-
-run "policy_arns_attach_to_the_role_named_by_role_arn" {
-  command = plan
-
-  variables {
-    policy_arns = {
-      vpc = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-    }
-  }
-
-  assert {
-    condition     = aws_iam_role_policy_attachment.this["vpc"].role == "example-test-api"
-    error_message = "The attachment must target the role's name, the last segment of a role ARN with a path."
   }
 }
 
@@ -122,12 +106,12 @@ run "environment_and_log_retention_are_passed_in" {
   }
 
   assert {
-    condition     = aws_lambda_function.api.environment[0].variables["APP_ENVIRONMENT"] == "test"
+    condition     = aws_lambda_function.ci_managed["api"].environment[0].variables["APP_ENVIRONMENT"] == "test"
     error_message = "environment_variables must reach the API function."
   }
 
   assert {
-    condition     = aws_cloudwatch_log_group.api.retention_in_days == 30 && aws_cloudwatch_log_group.pruner[0].retention_in_days == 30
+    condition     = aws_cloudwatch_log_group.this["api"].retention_in_days == 30 && aws_cloudwatch_log_group.pruner[0].retention_in_days == 30
     error_message = "log_retention_days must apply to every log group the module creates."
   }
 }
@@ -145,31 +129,45 @@ run "prune_versions_off_creates_no_pruner" {
   }
 }
 
-run "a_long_function_name_needs_an_explicit_pruner_name" {
+run "an_explicit_pruner_name_and_keep_count_are_honoured" {
   command = plan
 
   variables {
-    function_name = "example-test-api-with-a-very-long-name-that-nearly-fills-64"
+    pruner_function_name = "example-test-custom-prune"
+    prune_keep_versions  = 5
   }
 
-  expect_failures = [var.pruner_function_name]
+  assert {
+    condition     = aws_lambda_function.pruner[0].function_name == "example-test-custom-prune" && aws_lambda_function.pruner[0].environment[0].variables["PRUNE_KEEP_VERSIONS"] == "5"
+    error_message = "pruner_function_name and prune_keep_versions must reach the pruner."
+  }
 }
 
-run "an_explicit_pruner_name_admits_a_long_function_name" {
+run "an_explicit_function_name_and_ephemeral_storage_are_honoured" {
   command = plan
 
   variables {
-    function_name        = "example-test-api-with-a-very-long-name-that-nearly-fills-64"
-    pruner_function_name = "example-test-prune"
+    function_name          = "legacy-api"
+    ephemeral_storage_size = 2048
   }
 
   assert {
-    condition     = aws_lambda_function.pruner[0].function_name == "example-test-prune"
-    error_message = "pruner_function_name must name the pruner."
+    condition     = aws_lambda_function.ci_managed["api"].function_name == "legacy-api" && aws_lambda_function.ci_managed["api"].ephemeral_storage[0].size == 2048
+    error_message = "function_name and ephemeral_storage_size must reach the API function."
   }
 
   assert {
-    condition     = length(aws_cloudwatch_event_rule.warm_ping[0].name) <= 64
-    error_message = "The warm ping rule name must fit EventBridge's 64 character limit whatever the function name."
+    condition     = aws_iam_role.this["api"].name == "example-test-api"
+    error_message = "The role keeps the <name>-api name when the function is renamed."
   }
+}
+
+run "a_fractional_keep_count_is_refused" {
+  command = plan
+
+  variables {
+    prune_keep_versions = 1.5
+  }
+
+  expect_failures = [var.prune_keep_versions]
 }

@@ -76,6 +76,9 @@ jobs:
       - name: pytest .github/scripts
         run: uvx pytest -q .github/scripts/test_affected_modules.py
 
+      - name: pytest module Lambda sources
+        run: uvx pytest -q -p no:cacheprovider modules/lambda-api/lambda
+
   validate:
     name: validate ${{ matrix.dir }}
     needs: resolve

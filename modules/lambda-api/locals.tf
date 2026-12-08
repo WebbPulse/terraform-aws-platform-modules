@@ -1,9 +1,9 @@
 locals {
   tags = length(var.tags) > 0 ? var.tags : null
 
-  role_name = element(split("/", var.role_arn), length(split("/", var.role_arn)) - 1)
+  ci_managed = var.code_delivery == "ci"
 
-  api_log_group_name = "/aws/lambda/${var.function_name}"
+  api_function_name = coalesce(var.function_name, "${var.name}-api")
 
   artifact = {
     s3_bucket         = var.artifact.s3_bucket
@@ -11,6 +11,8 @@ locals {
     s3_object_version = try(var.artifact.s3_object_version, null) == "" ? null : var.artifact.s3_object_version
     source_code_hash  = try(var.artifact.source_code_hash, null) == "" ? null : var.artifact.source_code_hash
   }
+
+  deploy_artifact_s3_prefix = trimsuffix(coalesce(var.deploy_artifact_s3_prefix, try(regex("^(.*)/[^/]*$", var.artifact.s3_key)[0], "")), "/")
 
   web_adapter_enabled = var.web_adapter_layer_arn != null
 
@@ -22,39 +24,153 @@ locals {
 
   web_adapter_layers = local.web_adapter_enabled ? [var.web_adapter_layer_arn] : []
 
-  api_layers = concat(local.web_adapter_layers, var.layers)
+  functions = merge(
+    {
+      api = {
+        function_name                  = local.api_function_name
+        role_key                       = "api"
+        handler                        = var.handler
+        description                    = var.description
+        layers                         = concat(local.web_adapter_layers, var.layers)
+        memory_size                    = var.memory_size
+        timeout                        = var.timeout
+        ephemeral_storage_size         = var.ephemeral_storage_size
+        environment_variables          = merge(local.web_adapter_environment, var.environment_variables)
+        reserved_concurrent_executions = var.reserved_concurrent_executions
+        snapstart                      = var.snapstart
+        extra_aliases                  = []
+      }
+    },
+    {
+      for k, w in var.workers : k => {
+        function_name                  = coalesce(w.function_name, "${var.name}-${k}")
+        role_key                       = "worker"
+        handler                        = w.handler
+        description                    = w.description
+        layers                         = concat(w.web_adapter ? local.web_adapter_layers : [], var.layers)
+        memory_size                    = w.memory_size
+        timeout                        = w.timeout
+        ephemeral_storage_size         = w.ephemeral_storage_size
+        environment_variables          = merge(w.web_adapter ? local.web_adapter_environment : {}, var.environment_variables, w.environment_variables)
+        reserved_concurrent_executions = w.reserved_concurrent_executions
+        snapstart                      = w.snapstart
+        extra_aliases                  = w.extra_aliases
+      }
+    },
+  )
 
-  api_environment_variables = merge(local.web_adapter_environment, var.environment_variables)
+  aliases = merge([
+    for k, f in local.functions : {
+      for a in concat([var.alias_name], f.extra_aliases) : "${k}/${a}" => {
+        function_key = k
+        name         = a
+      }
+    }
+  ]...)
 
-  worker_enabled = var.worker != null
+  function_resources = merge(aws_lambda_function.ci_managed, aws_lambda_function.terraform_managed)
 
-  worker = local.worker_enabled ? {
-    function_name                  = var.worker.function_name
-    handler                        = var.worker.handler
-    layers                         = var.worker.web_adapter ? local.api_layers : var.layers
-    memory_size                    = var.worker.memory_size
-    timeout                        = var.worker.timeout
-    environment_variables          = merge(var.worker.web_adapter ? local.web_adapter_environment : {}, var.environment_variables, var.worker.environment_variables)
-    role_arn                       = coalesce(var.worker.role_arn, var.role_arn)
-    reserved_concurrent_executions = var.worker.reserved_concurrent_executions
-    snapstart                      = var.worker.snapstart
-    description                    = var.worker.description
-    log_group_name                 = "/aws/lambda/${var.worker.function_name}"
-  } : null
+  alias_resources = merge(aws_lambda_alias.ci_managed, aws_lambda_alias.terraform_managed)
 
-  pruner_function_name = coalesce(var.pruner_function_name, "${var.function_name}-prune")
+  api_function = local.function_resources["api"]
+
+  api_alias = local.alias_resources["api/${var.alias_name}"]
+
+  roles = merge(
+    {
+      api = merge(var.api_role, { name = coalesce(var.api_role.name, "${var.name}-api") })
+    },
+    length(var.workers) > 0 ? {
+      worker = merge(var.worker_role, { name = coalesce(var.worker_role.name, "${var.name}-worker") })
+    } : {},
+  )
+
+  role_policy_attachments = merge([
+    for role_key, role in local.roles : {
+      for policy_key, arn in role.additional_policy_arns : "${role_key}/${policy_key}" => {
+        role_key   = role_key
+        policy_arn = arn
+      }
+    }
+  ]...)
+
+  role_inline_policies = merge([
+    for role_key, role in local.roles : {
+      for policy_name, json in role.inline_policies : "${role_key}/${policy_name}" => {
+        role_key    = role_key
+        policy_name = policy_name
+        policy      = json
+      }
+    }
+  ]...)
+
+  runtime_policy_json = {
+    for role_key, role in local.roles : role_key => jsonencode({
+      Version = "2012-10-17"
+      Statement = concat(
+        [
+          {
+            Sid      = "WriteOwnLogs"
+            Effect   = "Allow"
+            Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+            Resource = [for k, f in local.functions : "${aws_cloudwatch_log_group.this[k].arn}:*" if f.role_key == role_key]
+          },
+        ],
+        var.tracing_mode == null ? [] : [
+          {
+            Sid      = "WriteTraces"
+            Effect   = "Allow"
+            Action   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"]
+            Resource = "*"
+          },
+        ],
+        var.vpc_config == null ? [] : [
+          {
+            Sid    = "ManageVpcNetworkInterfaces"
+            Effect = "Allow"
+            Action = [
+              "ec2:CreateNetworkInterface",
+              "ec2:DescribeNetworkInterfaces",
+              "ec2:DescribeSubnets",
+              "ec2:DeleteNetworkInterface",
+              "ec2:AssignPrivateIpAddresses",
+              "ec2:UnassignPrivateIpAddresses",
+            ]
+            Resource = "*"
+          },
+        ],
+        length(role.secret_arns) == 0 ? [] : [
+          {
+            Sid      = "ReadSecrets"
+            Effect   = "Allow"
+            Action   = ["secretsmanager:GetSecretValue"]
+            Resource = role.secret_arns
+          },
+        ],
+        length(role.kms_key_arns) == 0 ? [] : [
+          {
+            Sid      = "DecryptWithKeys"
+            Effect   = "Allow"
+            Action   = ["kms:Decrypt"]
+            Resource = role.kms_key_arns
+          },
+        ],
+      )
+    })
+  }
+
+  pruner_function_name = coalesce(var.pruner_function_name, "${var.name}-prune")
 
   pruner_log_group_name = "/aws/lambda/${local.pruner_function_name}"
 
-  prune_function_names = concat(
-    [var.function_name],
-    local.worker_enabled ? [local.worker.function_name] : [],
-  )
+  prune_function_names = [for k, f in local.functions : f.function_name]
 
-  prune_function_arns = concat(
-    [aws_lambda_function.api.arn],
-    local.worker_enabled ? [aws_lambda_function.worker[0].arn] : [],
-  )
+  prune_function_arns = [for k, f in local.function_resources : f.arn]
+
+  prune_input = jsonencode({
+    function_names = local.prune_function_names
+    keep_versions  = var.prune_keep_versions
+  })
 
   pruner_policy_json = jsonencode({
     Version = "2012-10-17"
@@ -84,7 +200,44 @@ locals {
     )
   })
 
-  warm_ping_rule_name = "${substr(var.function_name, 0, 54)}-warm-ping"
+  artifact_partition = split(":", local.api_function.arn)[1]
+
+  deploy_policy_json = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(
+      [
+        {
+          Sid    = "PublishCode"
+          Effect = "Allow"
+          Action = [
+            "lambda:UpdateFunctionCode",
+            "lambda:PublishVersion",
+            "lambda:GetFunction",
+            "lambda:GetFunctionConfiguration",
+          ]
+          Resource = flatten([for arn in local.prune_function_arns : [arn, "${arn}:*"]])
+        },
+        {
+          Sid      = "MoveAliases"
+          Effect   = "Allow"
+          Action   = ["lambda:GetAlias", "lambda:UpdateAlias"]
+          Resource = concat(local.prune_function_arns, [for k, a in local.alias_resources : a.arn])
+        },
+        {
+          Sid      = "ReadArtifacts"
+          Effect   = "Allow"
+          Action   = ["s3:GetObject", "s3:GetObjectVersion"]
+          Resource = "arn:${local.artifact_partition}:s3:::${local.artifact.s3_bucket}/${local.deploy_artifact_s3_prefix == "" ? "" : "${local.deploy_artifact_s3_prefix}/"}*"
+        },
+      ],
+    )
+  })
+
+  deploy_targets = {
+    for k, f in local.functions : f.function_name => concat([var.alias_name], f.extra_aliases)
+  }
+
+  warm_ping_rule_name = "${var.name}-warm-ping"
 
   warm_ping_event = {
     version        = "2.0"
