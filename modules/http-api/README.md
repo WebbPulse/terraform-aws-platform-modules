@@ -75,6 +75,49 @@ authorizer invoke permission is created by this module, and the backend sees the
 `authorizer.jwt.claims` for a token as it did under native mode. A bearer starting with a listed
 prefix arrives with no claims, which is the backend's signal to verify the key itself.
 
+## Per-route authorizers and cached Lambda authorizers
+
+Lambda mode puts every marked route behind one uncached function call, including routes no agent
+key ever reaches. To keep those native, leave `identity_jwt` in native mode, declare a named
+Lambda authorizer backed by the same identity function, and point only the routes that carry API
+keys at it:
+
+```hcl
+identity_jwt = {
+  issuer              = "https://api.example.com/api/auth"
+  audience            = "example-production-api"
+  api_key_prefixes    = ["wpk_"]
+  signing_public_keys = module.identity.signing_public_keys_pem
+}
+
+lambda_authorizers = {
+  api_key = {
+    identity           = true
+    result_ttl_seconds = 300
+    identity_sources   = ["$request.header.Authorization"]
+  }
+}
+
+routes = {
+  "GET /api/auth/sessions" = { integration = "identity", require_identity_jwt = true }
+  "ANY /api/v1/{proxy+}"   = { integration = "api", require_identity_jwt = true, authorizer = "api_key" }
+  "GET /api/health"        = { integration = "api", authorizer = "NONE" }
+}
+```
+
+`GET /api/auth/sessions` stays on the native JWT authorizer. `ANY /api/v1/{proxy+}` runs the
+identity function, which admits a valid token or a `wpk_` bearer, and API Gateway caches each
+decision for 300 seconds per distinct `Authorization` header, so a busy agent pays one invocation
+per key per five minutes instead of one per request. A route's `authorizer` is `"NONE"`,
+`"identity_jwt"`, or a `lambda_authorizers` key; null keeps the existing rules. A marked route keeps
+its Terraform address when it selects a named authorizer, so moving it is an in-place update.
+`identity_jwt_route_keys` still lists every `require_identity_jwt` route, whatever it selects, so
+the staging wiring is unchanged.
+
+`lambda_authorizers` entries can also front a function of your own with `lambda_function_name` and
+`lambda_invoke_arn`. `result_ttl_seconds` defaults to 0, the uncached path, and caching needs
+`identity_sources`.
+
 ## Inputs
 
 | Name | Description | Default |
@@ -103,6 +146,7 @@ prefix arrives with no claims, which is the backend's signal to verify the key i
 | `domain_name_tags` | Extra tags on the custom domain only, merged over `tags` | `{}` |
 | `tags` | Tags on the API, stage, log group and custom domain | `{}` |
 | `identity_jwt` | Turns on gateway enforcement of the identity module's access tokens, `mode` picking the native or the Lambda authorizer | `null` |
+| `lambda_authorizers` | Named REQUEST authorizers a route selects with its `authorizer` field, optionally cached; `identity = true` runs the identity function | `{}` |
 | `identity_jwt_depends_on` | What must already answer before the JWT authorizer is created | `[]` |
 
 Object shapes:
@@ -122,6 +166,18 @@ routes = map(object({
   authorizer_id        = optional(string)
   authorization_scopes = optional(list(string))
   require_identity_jwt = optional(bool, false)
+  authorizer           = optional(string)
+}))
+
+lambda_authorizers = map(object({
+  identity                = optional(bool, false)
+  lambda_function_name    = optional(string)
+  lambda_invoke_arn       = optional(string)
+  name                    = optional(string)
+  result_ttl_seconds      = optional(number, 0)
+  identity_sources        = optional(list(string))
+  payload_format_version  = optional(string, "2.0")
+  enable_simple_responses = optional(bool, true)
 }))
 
 route_settings = map(object({
@@ -188,12 +244,14 @@ identity_jwt = object({
 | `identity_jwt_authorizer_id` | Id of the identity authorizer in either mode, null when `identity_jwt` is unset |
 | `identity_jwt_authorizer_name` | Name of the authorizer this module created, null when one was supplied |
 | `identity_jwt_mode` | `"native"` or `"lambda"`, null when `identity_jwt` is unset |
-| `identity_authorizer_function_name` | Authorizer function name, null outside lambda mode |
-| `identity_authorizer_function_arn` | Authorizer function ARN, null outside lambda mode |
-| `identity_authorizer_log_group_name` | Authorizer log group, the first place to read a 401, null outside lambda mode |
+| `identity_authorizer_function_name` | Identity authorizer function name, null unless lambda mode or an identity `lambda_authorizers` entry built it |
+| `identity_authorizer_function_arn` | Identity authorizer function ARN, null when the function was not built |
+| `identity_authorizer_log_group_name` | Identity authorizer log group, the first place to read a 401, null when the function was not built |
 | `identity_api_key_prefixes` | The bearer prefixes passed through to the backend, empty outside lambda mode |
 | `identity_jwt_route_keys` | The marked route keys, sorted; pass to staging-access-gate |
 | `route_identity_jwt_required` | Route key to whether it requires an identity token, the audit view |
+| `lambda_authorizer_ids` | Authorizer id of each `lambda_authorizers` entry, keyed by name |
+| `route_authorizers` | Route key to the authorizer it resolved to: a `lambda_authorizers` key, `"identity_jwt"`, `"NONE"`, or null where it follows `authorizer_id` |
 
 ## Gotchas
 
@@ -272,6 +330,16 @@ identity_jwt = object({
   one invocation; stay on native wherever API keys are not needed. Revocation is immediate at the
   edge as a result.
 - The module creates the authorizer's `aws_lambda_permission` itself. A consumer does not add one.
+- A cached `lambda_authorizers` entry keeps a decision for `result_ttl_seconds` per distinct value of
+  its `identity_sources`, so a revoked key or an expired token is admitted until its entry expires.
+  The cache holds the claims context too, which is the same for one token on every route.
+- An `identity_sources` entry makes API Gateway answer 401 without invoking the function when that
+  source is missing. Explicit routes are safe once `cors_configuration` is set, because API Gateway
+  then answers preflights itself; `$default` still receives `OPTIONS`. A check warns when an entry
+  declares identity sources and `cors_configuration` is null.
+- The staging access gate's authorizer stays uncached. It admits on a signed cookie set and an origin
+  header that vary per request, so no identity source keys its decision, and it admits preflights
+  itself.
 - `jwks_fetch_timeout_ms` must leave the authorizer time to answer: the function's timeout is 10
   seconds and a precondition rejects anything above `(10 - 4) * 1000`. The default 4000 ms allows one
   retry inside the budget.

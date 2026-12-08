@@ -136,6 +136,16 @@ variable "routes" {
                          gate's Lambda authorizer, which already holds the route's only authorizer
                          slot, verifies the same token on it. An explicit authorization_type on the
                          same entry wins, so a route can still be forced open
+      authorizer         optional per-route authorizer selection, null by default, which leaves the
+                         route to the rules above. "NONE" opens the route. "identity_jwt" attaches
+                         the identity authorizer var.identity_jwt describes, the native JWT one in
+                         native mode, without needing require_identity_jwt. Any key of
+                         var.lambda_authorizers attaches that REQUEST authorizer as CUSTOM, which is
+                         how a route carrying agent API keys leaves the native JWT authorizer while
+                         the browser only routes stay on it. It cannot be combined with
+                         authorization_type or authorizer_id. A route that also sets
+                         require_identity_jwt keeps its Terraform address, so switching it to a
+                         lambda_authorizers key is an in-place update, not a replacement
 
     API Gateway picks the most specific match, so an explicit route always wins over $default. A
     resource collection needs both "ANY /path" and "ANY /path/{proxy+}"; neither key matches the
@@ -148,6 +158,7 @@ variable "routes" {
     authorizer_id        = optional(string)
     authorization_scopes = optional(list(string))
     require_identity_jwt = optional(bool, false)
+    authorizer           = optional(string)
   }))
   default = {}
 
@@ -178,6 +189,38 @@ variable "routes" {
       !coalesce(r.require_identity_jwt, false) || coalesce(r.authorization_type, "CUSTOM") != "NONE"
     ])
     error_message = "A routes entry cannot set require_identity_jwt = true together with authorization_type = \"NONE\": NONE takes no authorizer, so the token would not be checked."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, r in var.routes :
+      r.authorizer == null || contains(concat(["NONE", "identity_jwt"], keys(var.lambda_authorizers)), coalesce(r.authorizer, "NONE"))
+    ])
+    error_message = "A routes entry's authorizer must be \"NONE\", \"identity_jwt\" or a key of var.lambda_authorizers."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, r in var.routes :
+      r.authorizer == null || (r.authorization_type == null && r.authorizer_id == null)
+    ])
+    error_message = "A routes entry that sets authorizer must not also set authorization_type or authorizer_id; authorizer already decides both."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, r in var.routes :
+      coalesce(r.authorizer, "x") != "identity_jwt" || var.identity_jwt != null
+    ])
+    error_message = "A routes entry sets authorizer = \"identity_jwt\" but identity_jwt is null, so there is no identity authorizer to attach."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, r in var.routes :
+      !coalesce(r.require_identity_jwt, false) || coalesce(r.authorizer, "x") != "NONE"
+    ])
+    error_message = "A routes entry cannot set require_identity_jwt = true together with authorizer = \"NONE\": NONE takes no authorizer, so the token would not be checked."
   }
 }
 
@@ -501,7 +544,8 @@ variable "identity_jwt" {
                          claims context, so the function must verify the key itself. Empty, the
                          default, denies any non-JWT bearer. lambda mode only: native mode cannot
                          honour it, and the module refuses the combination rather than accepting a
-                         setting that would silently do nothing
+                         setting that would silently do nothing. A lambda_authorizers entry with
+                         identity = true also honours it, in either mode
       result_ttl_seconds optional, must be 0 or null. The lambda authorizer declares no identity
                          source, because API Gateway answers 401 without invoking it whenever a
                          listed source is missing, and a CORS preflight never carries a token.
@@ -587,8 +631,8 @@ variable "identity_jwt" {
   }
 
   validation {
-    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || length(coalesce(try(var.identity_jwt.api_key_prefixes, null), [])) == 0
-    error_message = "identity_jwt.api_key_prefixes needs mode = \"lambda\". API Gateway's native JWT authorizer rejects any bearer that is not a JWT before the request reaches anything of ours, so the prefixes would silently admit nothing and agent keys would keep getting 401."
+    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || anytrue([for a in values(var.lambda_authorizers) : a.identity]) || length(coalesce(try(var.identity_jwt.api_key_prefixes, null), [])) == 0
+    error_message = "identity_jwt.api_key_prefixes needs mode = \"lambda\" or a lambda_authorizers entry with identity = true. API Gateway's native JWT authorizer rejects any bearer that is not a JWT before the request reaches anything of ours, so the prefixes would silently admit nothing and agent keys would keep getting 401."
   }
 
   validation {
@@ -622,18 +666,115 @@ variable "identity_jwt" {
   }
 
   validation {
-    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || try(var.identity_jwt.jwks_url, null) == null
-    error_message = "identity_jwt.jwks_url needs mode = \"lambda\". The native JWT authorizer derives the key set from the issuer's discovery document and has nowhere to put an override."
+    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || anytrue([for a in values(var.lambda_authorizers) : a.identity]) || try(var.identity_jwt.jwks_url, null) == null
+    error_message = "identity_jwt.jwks_url needs mode = \"lambda\" or a lambda_authorizers entry with identity = true. The native JWT authorizer derives the key set from the issuer's discovery document and has nowhere to put an override."
   }
 
   validation {
-    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || length(coalesce(try(var.identity_jwt.signing_public_keys, null), [])) == 0
-    error_message = "identity_jwt.signing_public_keys needs mode = \"lambda\". The native JWT authorizer always reads the key set from the issuer's JWKS and has nowhere to package keys."
+    condition     = var.identity_jwt == null || coalesce(try(var.identity_jwt.mode, null), "native") == "lambda" || anytrue([for a in values(var.lambda_authorizers) : a.identity]) || length(coalesce(try(var.identity_jwt.signing_public_keys, null), [])) == 0
+    error_message = "identity_jwt.signing_public_keys needs mode = \"lambda\" or a lambda_authorizers entry with identity = true. The native JWT authorizer always reads the key set from the issuer's JWKS and has nowhere to package keys."
   }
 
   validation {
     condition     = var.identity_jwt == null || alltrue([for k in coalesce(try(var.identity_jwt.signing_public_keys, null), []) : startswith(trimspace(k), "-----BEGIN PUBLIC KEY-----")])
     error_message = "identity_jwt.signing_public_keys must be PEM SubjectPublicKeyInfo public keys, each starting with -----BEGIN PUBLIC KEY-----, as aws_kms_public_key's public_key_pem returns them."
+  }
+}
+
+variable "lambda_authorizers" {
+  description = <<-EOT
+    Named REQUEST authorizers on this API, keyed by the name a routes entry selects with its
+    authorizer field. Empty, the default, creates nothing, so an existing consumer sees no plan
+    change at all.
+
+    Per entry:
+      identity             optional, false by default. True runs this module's identity Lambda
+                           authorizer function, built from var.identity_jwt exactly as lambda mode
+                           builds it, api_key_prefixes and signing_public_keys included, behind
+                           this authorizer. It needs identity_jwt set but not mode = "lambda", so a
+                           native mode API can keep its JWT routes native and send only the routes
+                           that carry API keys here
+      lambda_function_name name of an existing authorizer function, for the invoke permission.
+                           Required, with lambda_invoke_arn, when identity is false
+      lambda_invoke_arn    that function's invoke_arn
+      name                 optional authorizer name, defaults to "<var.name>-<key>"
+      result_ttl_seconds   optional, 0 by default, which is the uncached path. Between 0 and 3600.
+                           Anything above 0 caches the decision and its context per distinct value
+                           of identity_sources, so a revoked or expired token keeps its cached
+                           answer for up to this long. 300 suits a key or token whose own lifetime
+                           is far longer
+      identity_sources     optional, null by default. Required when result_ttl_seconds is above 0,
+                           and then the cache key, normally ["$request.header.Authorization"].
+                           API Gateway answers 401 without invoking the function whenever a listed
+                           source is missing, so set cors_configuration: API Gateway then answers
+                           CORS preflights itself instead of sending them to the authorizer
+      payload_format_version   optional, "2.0" by default; the identity function reads 2.0
+      enable_simple_responses  optional, true by default; the identity function answers
+                               isAuthorized
+
+    The module creates each authorizer's aws_lambda_permission, statement id
+    "AllowHttpApiAuthorizerInvoke-<key>", scoped to that authorizer.
+  EOT
+
+  type = map(object({
+    identity                = optional(bool, false)
+    lambda_function_name    = optional(string)
+    lambda_invoke_arn       = optional(string)
+    name                    = optional(string)
+    result_ttl_seconds      = optional(number, 0)
+    identity_sources        = optional(list(string))
+    payload_format_version  = optional(string, "2.0")
+    enable_simple_responses = optional(bool, true)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k, _ in var.lambda_authorizers : can(regex("^[a-zA-Z0-9_-]{1,64}$", k)) && !contains(["NONE", "identity_jwt"], k)])
+    error_message = "Every lambda_authorizers key must be 1 to 64 letters, digits, hyphens or underscores, and must not be NONE or identity_jwt, which a routes entry's authorizer already uses."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, a in var.lambda_authorizers :
+      a.identity ? (a.lambda_function_name == null && a.lambda_invoke_arn == null) : (a.lambda_function_name != null && a.lambda_invoke_arn != null)
+    ])
+    error_message = "Every lambda_authorizers entry sets either identity = true or both lambda_function_name and lambda_invoke_arn, never both."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, a in var.lambda_authorizers :
+      a.lambda_invoke_arn == null || can(regex("^arn:aws[a-z-]*:apigateway:[a-z0-9-]+:lambda:path/2015-03-31/functions/arn:aws[a-z-]*:lambda:", coalesce(a.lambda_invoke_arn, "x")))
+    ])
+    error_message = "A lambda_authorizers entry's lambda_invoke_arn must be the function's invoke_arn, not its plain arn."
+  }
+
+  validation {
+    condition     = alltrue([for k, a in var.lambda_authorizers : a.result_ttl_seconds >= 0 && a.result_ttl_seconds <= 3600])
+    error_message = "A lambda_authorizers entry's result_ttl_seconds must be between 0 and 3600, the range API Gateway accepts for an authorizer result cache."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, a in var.lambda_authorizers :
+      a.result_ttl_seconds == 0 || length(coalesce(a.identity_sources, [])) > 0
+    ])
+    error_message = "A lambda_authorizers entry with result_ttl_seconds above 0 needs identity_sources: API Gateway keys the cache on them and refuses a cached authorizer without one."
+  }
+
+  validation {
+    condition     = alltrue([for k, a in var.lambda_authorizers : a.identity_sources == null || length(coalesce(a.identity_sources, ["x"])) > 0])
+    error_message = "A lambda_authorizers entry's identity_sources must be null or a non-empty list."
+  }
+
+  validation {
+    condition     = alltrue([for k, a in var.lambda_authorizers : contains(["1.0", "2.0"], a.payload_format_version)])
+    error_message = "A lambda_authorizers entry's payload_format_version must be 1.0 or 2.0."
+  }
+
+  validation {
+    condition     = alltrue([for k, a in var.lambda_authorizers : !a.identity || (a.payload_format_version == "2.0" && a.enable_simple_responses)])
+    error_message = "A lambda_authorizers entry with identity = true must keep payload_format_version 2.0 and enable_simple_responses true: that is what the identity function reads and answers."
   }
 }
 
