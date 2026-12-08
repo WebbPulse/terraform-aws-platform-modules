@@ -242,6 +242,14 @@ locals {
 
   users_stream_function_name = var.identity_function_qualifier == null || var.identity_function_name == null ? var.identity_function_name : "${var.identity_function_name}:${var.identity_function_qualifier}"
 
+  additional_identity_role_grants = ["tables", "signing", "mfa"]
+
+  additional_roles_by_grant = {
+    for grant in local.additional_identity_role_grants : grant => {
+      for key, role in var.additional_identity_roles : key => role if contains(role.grants, grant)
+    }
+  }
+
   users_stream_additional_roles = {
     for key, role in var.additional_identity_roles : key => role if role.users_stream
   }

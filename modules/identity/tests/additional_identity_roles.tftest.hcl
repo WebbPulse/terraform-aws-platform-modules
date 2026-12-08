@@ -187,3 +187,83 @@ run "a_key_unfit_for_a_policy_name_is_rejected" {
 
   expect_failures = [var.additional_identity_roles]
 }
+
+run "a_tables_only_worker_gets_no_signing_or_mfa_grant" {
+  command = plan
+
+  variables {
+    users_stream_enabled                  = true
+    users_table_stream_arn                = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"
+    identity_function_name                = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+    users_stream_lwa_pass_through_enabled = false
+    additional_identity_roles = {
+      api    = { role_name = "example-staging-lambda-api" }
+      worker = { role_name = "example-staging-worker", users_stream = true, grants = ["tables"] }
+    }
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.additional_role_tables["worker"].role == "example-staging-worker"
+    error_message = "A tables only worker must still get the table grant the purge deletes rows with."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_iam_role_policy.additional_role_signing), "worker") && !contains(keys(aws_iam_role_policy.additional_role_mfa), "worker")
+    error_message = "A worker that asked only for tables must get no signing or MFA policy."
+  }
+
+  assert {
+    condition     = keys(aws_iam_role_policy.additional_role_users_stream) == ["worker"]
+    error_message = "The stream read grant follows users_stream, not grants."
+  }
+
+  assert {
+    condition     = contains(keys(aws_iam_role_policy.additional_role_signing), "api") && contains(keys(aws_iam_role_policy.additional_role_mfa), "api") && contains(keys(aws_iam_role_policy.additional_role_tables), "api")
+    error_message = "An entry that leaves grants unset must still get all three grants."
+  }
+}
+
+run "the_default_grants_create_all_three_policies" {
+  command = plan
+
+  variables {
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker" }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_iam_role_policy.additional_role_tables) == ["worker"] && keys(aws_iam_role_policy.additional_role_signing) == ["worker"] && keys(aws_iam_role_policy.additional_role_mfa) == ["worker"]
+    error_message = "Leaving grants unset must keep today's behaviour of tables, signing and MFA."
+  }
+}
+
+run "an_empty_grants_set_leaves_only_the_stream_grant" {
+  command = plan
+
+  variables {
+    users_stream_enabled   = true
+    users_table_stream_arn = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"
+    identity_function_name = "example-staging-worker"
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker", users_stream = true, grants = [] }
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.additional_role_tables) == 0 && length(aws_iam_role_policy.additional_role_signing) == 0 && length(aws_iam_role_policy.additional_role_mfa) == 0 && keys(aws_iam_role_policy.additional_role_users_stream) == ["worker"]
+    error_message = "An empty grants set must create only the stream grant users_stream asks for."
+  }
+}
+
+run "an_unknown_grant_name_is_rejected" {
+  command = plan
+
+  variables {
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker", grants = ["tables", "stream"] }
+    }
+  }
+
+  expect_failures = [var.additional_identity_roles]
+}

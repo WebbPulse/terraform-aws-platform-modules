@@ -31,7 +31,10 @@ true) leaves `AWS_LWA_PASS_THROUGH_PATH` out of `identity_environment` when fals
 no longer goes through the API function's adapter. `additional_identity_roles` (default empty)
 attaches the table, signing and MFA grants to further roles, the `<app>-api` and `<app>-worker`
 roles a `lambda-api` product runs under, and the one entry with `users_stream = true` takes the
-stream read grant from `identity_role_name`. New outputs `users_stream_function_name` and
+stream read grant from `identity_role_name`. Each entry's optional `grants` set, any of `"tables"`,
+`"signing"` and `"mfa"` and all three by default, narrows what that role gets, so a purge-only
+worker takes `grants = ["tables"]` plus the stream read and no KMS signing or MFA grant; an unknown
+grant name fails validation. New outputs `users_stream_function_name` and
 `users_stream_event_source_mapping_function_arn`. Moving a stream to the worker is an in-place
 update of the mapping; the identity README has the three lines to change.
 

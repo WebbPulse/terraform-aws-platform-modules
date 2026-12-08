@@ -804,12 +804,18 @@ variable "additional_identity_roles" {
     becomes part of each inline policy name: identity-<key>-tables, identity-<key>-signing,
     identity-<key>-mfa and identity-<key>-users-stream. This is how a product built on the lambda-api
     module grants its <app>-api and <app>-worker roles, typically as { api = { role_name = ... },
-    worker = { role_name = ..., users_stream = true } }. Empty, the default, creates nothing.
+    worker = { role_name = ..., users_stream = true, grants = ["tables"] } }. Empty, the default,
+    creates nothing.
 
     Per entry:
       role_name     required, the role name an aws_iam_role_policy takes; may be unknown at plan time
       users_stream  true moves the users stream read grant from identity_role_name to this role, for
                     the role of the function the mapping targets; at most one entry may set it
+      grants        which of identity's grants this role gets, any of "tables", "signing" and "mfa";
+                    all three by default. "tables" is the table and index grant the users purge
+                    needs, "signing" is kms:Sign and kms:GetPublicKey on the signing keys, and "mfa"
+                    is the TOTP envelope key grant, which still needs the MFA key to exist. The
+                    users stream read grant follows users_stream, not this set
 
     The policies count off attach_role_policies and the map's keys, both known at plan time, so a
     role_name that is still to be created does not break the plan. The signing and MFA keys need no
@@ -820,6 +826,7 @@ variable "additional_identity_roles" {
   type = map(object({
     role_name    = string
     users_stream = optional(bool, false)
+    grants       = optional(set(string), ["tables", "signing", "mfa"])
   }))
   default  = {}
   nullable = false
@@ -832,6 +839,15 @@ variable "additional_identity_roles" {
   validation {
     condition     = alltrue([for key in keys(var.additional_identity_roles) : can(regex("^[A-Za-z0-9_+=,.@-]{1,40}$", key))])
     error_message = "additional_identity_roles keys become part of inline policy names, so each must be 1 to 40 characters of letters, digits and _+=,.@-."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for role in values(var.additional_identity_roles) : [
+        for grant in role.grants : contains(["tables", "signing", "mfa"], grant)
+      ]
+    ]))
+    error_message = "Each additional_identity_roles grants entry must be one of \"tables\", \"signing\" or \"mfa\"."
   }
 }
 

@@ -165,7 +165,7 @@ Land the tables first and add `oauth_server_mcp_resource_url` once the compositi
 | `identity_function_name` | Lambda the mapping targets: a name, an unqualified ARN or an alias ARN such as `lambda-api`'s `worker_alias_arn`. Required when `users_stream_enabled` is true. | `null` |
 | `identity_function_qualifier` | Alias or version appended to `identity_function_name` as `name:qualifier`. Not with an already qualified ARN. | `null` |
 | `users_stream_lwa_pass_through_enabled` | Emit `AWS_LWA_PASS_THROUGH_PATH` in `identity_environment`. Set false when the stream targets a worker that is not behind the Lambda Web Adapter. | `true` |
-| `additional_identity_roles` | Map of a stable key to `{ role_name, users_stream }`: further roles, such as `lambda-api`'s `<app>-api` and `<app>-worker`, that get the table, signing and MFA grants. The one entry with `users_stream = true` also takes the stream read grant from `identity_role_name`. | `{}` |
+| `additional_identity_roles` | Map of a stable key to `{ role_name, users_stream, grants }`: further roles, such as `lambda-api`'s `<app>-api` and `<app>-worker`, that get the table, signing and MFA grants. `grants` picks a subset of `"tables"`, `"signing"` and `"mfa"`, all three by default. The one entry with `users_stream = true` also takes the stream read grant from `identity_role_name`, whatever its `grants`. | `{}` |
 | `users_key_attribute` | Users table hash key attribute the deleted id is read from. Reaches the app as `IDENTITY_USERS_KEY_ATTRIBUTE`. | `"id"` |
 | `users_stream_batch_size` | Stream records per invocation. | `10` |
 | `users_stream_batching_window_seconds` | How long the mapping waits to fill a batch. | `5` |
@@ -329,10 +329,20 @@ the map's keys, so a role created in the same apply does not make the plan fail.
 policies are untouched: they already delegate to IAM through the account root statement, so the
 inline policies are enough.
 
+An entry's optional `grants` set narrows that to a subset of `"tables"`, `"signing"` and `"mfa"`.
+Left unset it is all three, so an entry written without it plans exactly as before. A worker that
+only purges needs `"tables"`: the purge deletes rows by key and through each table's `user_id`
+index, which the table grant covers, and it signs no token and opens no TOTP seed. The one KMS
+call it makes is the best effort revoke of a stored provider refresh token, which opens the token
+under the MFA key with purpose `oauth-provider-token`; the `"mfa"` grant pins purpose to
+`mfa_encryption_context_purpose`, `"totp"` by default, so the module's grants refuse that call on every role,
+including `identity_role_name`, and the purge logs it and deletes the rows regardless. The stream
+read grant is not in the set; `users_stream` alone decides it.
+
 ```hcl
   additional_identity_roles = {
     api    = { role_name = "${local.prefix}-api" }
-    worker = { role_name = "${local.prefix}-worker", users_stream = true }
+    worker = { role_name = "${local.prefix}-worker", users_stream = true, grants = ["tables"] }
   }
 ```
 
@@ -347,14 +357,14 @@ process the purge instead:
   users_stream_lwa_pass_through_enabled = false
 
   additional_identity_roles = {
-    worker = { role_name = "${local.prefix}-worker", users_stream = true }
+    worker = { role_name = "${local.prefix}-worker", users_stream = true, grants = ["tables"] }
   }
 ```
 
 The plan then shows the mapping's `function_name` updated in place, which keeps the stream's
-position; `identity-worker-tables`, `identity-worker-signing` and `identity-worker-users-stream`
-created on the worker role; `identity-users-stream` destroyed on `identity_role_name`; and
-`AWS_LWA_PASS_THROUGH_PATH` gone from `identity_environment`, so the API function stops routing
+position; `identity-worker-tables` and `identity-worker-users-stream` created on the worker role,
+with no `identity-worker-signing` or `identity-worker-mfa` because `grants` leaves them out;
+`identity-users-stream` destroyed on `identity_role_name`; and `AWS_LWA_PASS_THROUGH_PATH` gone from `identity_environment`, so the API function stops routing
 non-HTTP invocations to the purge route. The mapping depends on the new grant, so the worker can
 read the stream before the mapping points at it. A worker built from `name` plus an alias can use
 `identity_function_qualifier` instead of the alias ARN. Every default leaves today's plan unchanged.
