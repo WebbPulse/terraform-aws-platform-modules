@@ -7,6 +7,27 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## Unreleased
+
+### `lambda-api`: new module for zip monolith API functions **no plan change**
+
+One zip-packaged API Lambda per app from an S3 artifact, python3.13 on arm64 at 1024 MB by default.
+Every code or configuration change publishes a version and moves a `live` alias to it in the same
+apply. A small pruner function, invoked by the apply whenever an alias moves and daily as a
+backstop, deletes every version older than the aliased one, because SnapStart bills a cached
+snapshot per version. `snapstart` (default false), `warm_ping` (default true, an EventBridge rule
+invoking the alias every 5 minutes with a synthetic `GET /health`), optional `vpc_config`, and an
+optional `worker` function on the same artifact with its own handler. The execution role is passed
+in as `role_arn`; `policy_arns` are attached to it. New module, so no existing consumer plans
+anything (PLAT-126).
+
+### `http-api`: an integration can target a Lambda alias **no plan change**
+
+`integrations` entries take an optional `lambda_qualifier`. Set with the alias's invoke ARN, the
+invoke permission is scoped to that alias, which a permission on the unqualified function does not
+cover. `lambda-api`'s `http_api_integration` output carries all three fields. Unset, the default,
+the permission is unchanged (PLAT-126).
+
 ## 2.45.0
 
 Targets 2.45.0.

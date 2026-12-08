@@ -114,6 +114,7 @@ integrations = map(object({
   payload_format_version         = optional(string)
   timeout_milliseconds           = optional(number) # 50 to 30000
   lambda_permission_statement_id = optional(string)
+  lambda_qualifier               = optional(string) # alias name; lambda_invoke_arn is then the alias's
 }))
 
 routes = map(object({
@@ -254,6 +255,11 @@ identity_jwt = object({
   zone and the record in one apply. Leave it null and the count derives from the id as before.
 - Changing `lambda_permission_statement_id` replaces the permission, a moment with no permission at
   all.
+- An alias behind an integration needs `lambda_qualifier` as well as the alias's invoke ARN. A
+  permission on the unqualified function does not cover an invoke of `function:<name>:<alias>`, so
+  without it every request is a 500 with `Invalid permissions on Lambda function` in the access log.
+  `lambda-api` publishes the matching triple as its `http_api_integration` output. Setting or
+  changing `lambda_qualifier` replaces the permission, a moment with no permission at all.
 - API Gateway's native JWT authorizer rejects any bearer that is not a JWT before the request reaches
   anything of ours, so an agent API key gets a 401 the backend never sees and no module input can
   change that. Admitting API keys at the gateway needs a REQUEST authorizer, which is what

@@ -22,7 +22,13 @@ variable "integrations" {
 
     Per entry:
       lambda_function_name           name of the function, for the resource-based invoke permission
-      lambda_invoke_arn              the function's invoke_arn, not its plain arn
+      lambda_invoke_arn              the function's invoke_arn, not its plain arn, or an alias's
+                                     invoke_arn when lambda_qualifier is set
+      lambda_qualifier               optional alias name, for example "live", when lambda_invoke_arn
+                                     is that alias's invoke_arn. The invoke permission is then
+                                     scoped to the alias, because a permission on the unqualified
+                                     function does not cover an invoke of a qualified ARN. Null,
+                                     the default, keeps the unqualified permission
       payload_format_version         optional, defaults to var.payload_format_version
       timeout_milliseconds           optional, 50 to 30000; null leaves the service default (30000)
                                      unset, which is what an integration that never set it has in state
@@ -40,6 +46,7 @@ variable "integrations" {
     payload_format_version         = optional(string)
     timeout_milliseconds           = optional(number)
     lambda_permission_statement_id = optional(string)
+    lambda_qualifier               = optional(string)
   }))
 
   validation {
@@ -87,6 +94,22 @@ variable "integrations" {
       i.lambda_permission_statement_id == null || can(regex("^[a-zA-Z0-9-_]+$", coalesce(i.lambda_permission_statement_id, "x")))
     ])
     error_message = "An integrations entry's lambda_permission_statement_id may contain only letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, i in var.integrations :
+      i.lambda_qualifier == null || can(regex("^[a-zA-Z0-9$_-]{1,128}$", coalesce(i.lambda_qualifier, "x")))
+    ])
+    error_message = "An integrations entry's lambda_qualifier must be an alias name or version of 1 to 128 letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, i in var.integrations :
+      i.lambda_qualifier == null || endswith(i.lambda_invoke_arn, ":${coalesce(i.lambda_qualifier, "x")}/invocations")
+    ])
+    error_message = "An integrations entry that sets lambda_qualifier must pass that qualifier's invoke_arn, ending in :<qualifier>/invocations. Without it the gateway invokes the unqualified function, which the qualified permission does not cover, and every request fails with a 500."
   }
 }
 
