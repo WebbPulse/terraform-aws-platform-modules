@@ -9,6 +9,36 @@ An entry marked **no plan change** is one an existing consumer can take without 
 
 ## Unreleased
 
+### `lambda-api`: new module for zip monolith API functions **no plan change**
+
+One zip-packaged API Lambda per app, behind the Lambda Web Adapter layer (pinned to 1.0.1) with a
+`run.sh` handler, plus a `workers` map of functions on the same zip, each with its own handler,
+timeout up to 900 s, memory, `/tmp`, environment and `extra_aliases`. python3.13 on arm64 at 1024 MB
+by default.
+
+- `code_delivery = "ci"`, the default: Terraform creates the functions unpublished from a bootstrap
+  zip, then ignores code and alias versions. The deploy job publishes and moves the aliases in
+  `deploy_targets`, using `deploy_policy_json`. `code_delivery = "terraform"` publishes and moves
+  aliases in each apply instead.
+- The module creates the `<name>-api` role and a shared `<name>-worker` role. Each gets a runtime
+  policy for its own logs, plus X-Ray, VPC, secrets and KMS when asked. Per-role
+  `additional_policy_arns` and `inline_policies` are also accepted.
+- A pruner on a daily schedule keeps every aliased version and the newest 3.
+- A warm ping invokes the alias every 5 minutes.
+- Optional SnapStart and VPC.
+- Log retention 14 days by default.
+- The plan fails on an environment over 4096 bytes, and on an SQS visibility timeout under six
+  times a worker's timeout.
+
+New module, so no existing consumer plans anything (PLAT-126).
+
+### `http-api`: an integration can target a Lambda alias **no plan change**
+
+`integrations` entries take an optional `lambda_qualifier`. Set with the alias's invoke ARN, the
+invoke permission is scoped to that alias, which a permission on the unqualified function does not
+cover. `lambda-api`'s `http_api_integration` output carries the fields, and a pinnable statement id. Unset, the default,
+the permission is unchanged (PLAT-126).
+
 ### `ses-mail-domain`: a new module for one domain's SES mail DNS
 
 A new module, so **no plan change** for any existing consumer. It verifies a domain identity with

@@ -122,6 +122,7 @@ locals {
       lambda_invoke_arn      = i.lambda_invoke_arn
       payload_format_version = coalesce(i.payload_format_version, var.payload_format_version)
       timeout_milliseconds   = i.timeout_milliseconds
+      lambda_qualifier       = i.lambda_qualifier
       statement_id = coalesce(
         i.lambda_permission_statement_id,
         length(var.integrations) == 1 || k == var.default_integration ? var.lambda_permission_statement_id : "${var.lambda_permission_statement_id}-${k}",
