@@ -7,7 +7,9 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## Unreleased
+## 2.46.0
+
+Targets 2.46.0.
 
 ### `lambda-api`: new module for zip monolith API functions **no plan change**
 
