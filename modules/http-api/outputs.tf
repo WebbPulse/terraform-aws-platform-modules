@@ -88,11 +88,11 @@ output "api_url" {
 
 output "identity_jwt_authorizer_id" {
   description = "Id of the authorizer the marked routes are behind, whether this module created it (native or lambda mode) or identity_jwt.authorizer_id supplied it. Null when identity_jwt is not set. Already attached to every route that sets require_identity_jwt, so a consumer needs this only to attach it to a route it creates outside the module."
-  value = local.identity_jwt_enabled ? coalesce(
+  value = local.identity_jwt_enabled ? try(coalesce(
     var.identity_jwt.authorizer_id,
     one(aws_apigatewayv2_authorizer.identity_jwt[*].id),
     one(aws_apigatewayv2_authorizer.identity_lambda[*].id),
-  ) : null
+  ), null) : null
 }
 
 output "identity_jwt_authorizer_name" {
@@ -106,17 +106,17 @@ output "identity_jwt_mode" {
 }
 
 output "identity_authorizer_function_name" {
-  description = "Name of the Lambda authorizer function, null outside lambda mode. Read it to find the log group when a 401 needs explaining."
+  description = "Name of the identity Lambda authorizer function, null unless lambda mode or an identity lambda_authorizers entry built it. Read it to find the log group when a 401 needs explaining."
   value       = one(aws_lambda_function.identity_lambda[*].function_name)
 }
 
 output "identity_authorizer_function_arn" {
-  description = "ARN of the Lambda authorizer function, null outside lambda mode."
+  description = "ARN of the identity Lambda authorizer function, null unless lambda mode or an identity lambda_authorizers entry built it."
   value       = one(aws_lambda_function.identity_lambda[*].arn)
 }
 
 output "identity_authorizer_log_group_name" {
-  description = "Log group the Lambda authorizer writes its denial reasons to, null outside lambda mode."
+  description = "Log group the identity Lambda authorizer writes its denial reasons to, null when the function was not built."
   value       = one(aws_cloudwatch_log_group.identity_lambda[*].name)
 }
 
@@ -133,4 +133,20 @@ output "identity_jwt_route_keys" {
 output "route_identity_jwt_required" {
   description = "Whether each route key requires an identity token, $default included. The audit view: read it in a plan to see which paths are open and which are closed, without reading the routes map back."
   value       = { for k, r in local.resolved_routes : k => r.require_identity_jwt }
+}
+
+output "lambda_authorizer_ids" {
+  description = "Id of each lambda_authorizers entry's REQUEST authorizer, keyed by its name. Empty when lambda_authorizers is empty."
+  value       = { for k, a in aws_apigatewayv2_authorizer.lambda : k => a.id }
+}
+
+output "route_authorizers" {
+  description = "Which named authorizer each route key resolved to: a lambda_authorizers key, \"identity_jwt\" for the identity authorizer, \"NONE\", or null where the route follows authorizer_id. The audit view of the per-route split."
+  value = {
+    for k, r in local.resolved_routes : k => (
+      r.lambda_authorizer != null ? r.lambda_authorizer : (
+        r.identity_route ? "identity_jwt" : (r.authorization_type == "NONE" ? "NONE" : null)
+      )
+    )
+  }
 }

@@ -15,9 +15,15 @@ locals {
 
   identity_jwt_supplied = local.identity_jwt_enabled && var.identity_jwt.authorizer_id != null
 
-  identity_jwt_create = local.identity_jwt_enabled && !local.identity_jwt_supplied && local.identity_jwt_mode == "native"
+  identity_backed_lambda_authorizers = sort([for k, a in var.lambda_authorizers : k if a.identity])
 
-  identity_lambda_create = local.identity_jwt_enabled && !local.identity_jwt_supplied && local.identity_jwt_mode == "lambda"
+  identity_authorizer_wanted = length(local.identity_authorizer_route_keys) > 0 || length(local.identity_backed_lambda_authorizers) == 0
+
+  identity_jwt_create = local.identity_jwt_enabled && !local.identity_jwt_supplied && local.identity_jwt_mode == "native" && local.identity_authorizer_wanted
+
+  identity_lambda_create = local.identity_jwt_enabled && !local.identity_jwt_supplied && local.identity_jwt_mode == "lambda" && local.identity_authorizer_wanted
+
+  identity_lambda_function_create = local.identity_lambda_create || (local.identity_jwt_enabled && length(local.identity_backed_lambda_authorizers) > 0)
 
   identity_jwt_any_create = local.identity_jwt_create || local.identity_lambda_create
 
@@ -27,9 +33,9 @@ locals {
 
   identity_jwt_identity_sources = local.identity_jwt_create ? coalesce(var.identity_jwt.identity_sources, ["$request.header.Authorization"]) : null
 
-  identity_lambda_name = local.identity_lambda_create ? coalesce(var.identity_jwt.lambda_function_name, "${var.name}-identity-authorizer") : null
+  identity_lambda_name = local.identity_lambda_function_create ? coalesce(var.identity_jwt.lambda_function_name, "${var.name}-identity-authorizer") : null
 
-  identity_lambda_log_group_name = local.identity_lambda_create ? "/aws/lambda/${local.identity_lambda_name}" : null
+  identity_lambda_log_group_name = local.identity_lambda_function_create ? "/aws/lambda/${local.identity_lambda_name}" : null
 
   identity_lambda_timeout_seconds = 10
 
@@ -49,7 +55,7 @@ locals {
 
   identity_lambda_config_json = jsonencode(merge(
     {
-      route_keys            = local.identity_jwt_route_keys
+      route_keys            = local.identity_lambda_route_keys
       api_key_prefixes      = local.identity_api_key_prefixes
       jwks_fetch_timeout_ms = local.identity_jwks_fetch_timeout_ms
     },
@@ -57,7 +63,7 @@ locals {
     length(local.identity_signing_public_keys) > 0 ? { public_keys = local.identity_signing_public_keys } : {},
   ))
 
-  identity_lambda_environment = local.identity_lambda_create ? {
+  identity_lambda_environment = local.identity_lambda_function_create ? {
     IDENTITY_ISSUER   = var.identity_jwt.issuer
     IDENTITY_AUDIENCE = var.identity_jwt.audience
 
@@ -78,12 +84,20 @@ locals {
       authorizer_id        = null
       authorization_scopes = null
       require_identity_jwt = false
+      authorizer           = null
     }
   }
 
   all_routes = merge(local.default_route, var.routes)
 
   identity_route_authorization_type = local.identity_jwt_mode == "lambda" ? "CUSTOM" : "JWT"
+
+  route_authorizer_type = {
+    for k, r in local.all_routes : k =>
+    r.authorizer == null ? null : (
+      r.authorizer == "NONE" ? "NONE" : (r.authorizer == "identity_jwt" ? local.identity_route_authorization_type : "CUSTOM")
+    )
+  }
 
   route_identity_type = {
     for k, r in local.all_routes : k =>
@@ -95,26 +109,52 @@ locals {
       integration = r.integration
       authorization_type = coalesce(
         r.authorization_type,
+        local.route_authorizer_type[k],
         local.route_identity_type[k],
         local.authorization_type,
       )
-      authorizer_id = contains(["CUSTOM", "JWT"], coalesce(r.authorization_type, local.route_identity_type[k], local.authorization_type)) ? (
+      authorizer_id = r.authorizer == null && contains(["CUSTOM", "JWT"], coalesce(r.authorization_type, local.route_identity_type[k], local.authorization_type)) ? (
         r.authorizer_id != null ? r.authorizer_id : var.authorizer_id
       ) : null
       authorization_scopes = r.authorization_scopes
       require_identity_jwt = coalesce(r.require_identity_jwt, false)
+      lambda_authorizer    = contains(keys(var.lambda_authorizers), coalesce(r.authorizer, "NONE")) ? r.authorizer : null
+      identity_route       = local.identity_jwt_enabled && (coalesce(r.require_identity_jwt, false) || r.authorizer == "identity_jwt")
     }
   }
 
   identity_jwt_protected_routes = {
     for k, r in local.resolved_routes : k => r
-    if r.require_identity_jwt && local.identity_jwt_enabled
+    if r.identity_route
   }
 
   resolved_open_routes = {
     for k, r in local.resolved_routes : k => r
-    if !(r.require_identity_jwt && local.identity_jwt_enabled)
+    if !r.identity_route
   }
+
+  identity_authorizer_route_keys = sort([
+    for k, r in local.resolved_routes : k
+    if r.identity_route && r.lambda_authorizer == null
+  ])
+
+  identity_lambda_route_keys = sort(distinct(concat(
+    local.identity_jwt_mode == "lambda" ? concat(
+      local.identity_jwt_route_keys,
+      [for k, r in var.routes : k if r.authorizer == "identity_jwt"],
+    ) : [],
+    [for k, r in local.resolved_routes : k if contains(local.identity_backed_lambda_authorizers, coalesce(r.lambda_authorizer, "-"))],
+  )))
+
+  lambda_authorizer_route_keys = {
+    for name, _ in var.lambda_authorizers : name => sort([
+      for k, r in local.resolved_routes : k if r.lambda_authorizer == name
+    ])
+  }
+
+  cached_lambda_authorizers_without_cors = var.cors_configuration != null ? [] : sort([
+    for k, a in var.lambda_authorizers : k if length(coalesce(a.identity_sources, [])) > 0
+  ])
 
   resolved_integrations = {
     for k, i in var.integrations : k => {
@@ -155,6 +195,13 @@ check "route_settings_name_real_routes" {
   assert {
     condition     = length(local.unknown_route_settings) == 0
     error_message = "These route_settings keys name no route on this API, so the settings would apply to nothing: ${join(", ", local.unknown_route_settings)}."
+  }
+}
+
+check "lambda_authorizers_with_identity_sources_have_cors" {
+  assert {
+    condition     = length(local.cached_lambda_authorizers_without_cors) == 0
+    error_message = "These lambda_authorizers declare identity_sources but cors_configuration is null: ${join(", ", local.cached_lambda_authorizers_without_cors)}. A CORS preflight carries no Authorization header, so API Gateway answers it 401 without invoking the authorizer. Set cors_configuration so API Gateway answers preflights itself, or ignore this for an API no browser calls."
   }
 }
 

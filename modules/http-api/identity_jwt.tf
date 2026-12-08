@@ -19,8 +19,8 @@ resource "aws_apigatewayv2_authorizer" "identity_jwt" {
 
   lifecycle {
     precondition {
-      condition     = length(local.identity_jwt_route_keys) > 0
-      error_message = "identity_jwt is set but no route sets require_identity_jwt = true, so the authorizer would be created and attached to nothing. Mark the routes that need a token, or leave identity_jwt null."
+      condition     = length(local.identity_authorizer_route_keys) > 0
+      error_message = "identity_jwt is set but no route sets require_identity_jwt = true or authorizer = \"identity_jwt\", so the authorizer would be created and attached to nothing. Mark the routes that need a token, or leave identity_jwt null."
     }
   }
 }
@@ -33,7 +33,7 @@ resource "aws_apigatewayv2_route" "identity_jwt" {
   target             = "integrations/${aws_apigatewayv2_integration.this[each.value.integration].id}"
   authorization_type = each.value.authorization_type
 
-  authorizer_id = coalesce(
+  authorizer_id = each.value.lambda_authorizer != null ? aws_apigatewayv2_authorizer.lambda[each.value.lambda_authorizer].id : coalesce(
     each.value.authorizer_id,
     var.identity_jwt.authorizer_id,
     one(aws_apigatewayv2_authorizer.identity_jwt[*].id),

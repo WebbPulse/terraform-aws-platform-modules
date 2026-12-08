@@ -1,5 +1,5 @@
 data "archive_file" "identity_lambda" {
-  count = local.identity_lambda_create ? 1 : 0
+  count = local.identity_lambda_function_create ? 1 : 0
 
   type        = "zip"
   output_path = "${path.module}/.build/identity-authorizer.zip"
@@ -21,7 +21,7 @@ data "archive_file" "identity_lambda" {
 }
 
 resource "aws_cloudwatch_log_group" "identity_lambda" {
-  count = local.identity_lambda_create ? 1 : 0
+  count = local.identity_lambda_function_create ? 1 : 0
 
   name              = local.identity_lambda_log_group_name
   retention_in_days = var.identity_jwt.lambda_log_retention_days
@@ -30,7 +30,7 @@ resource "aws_cloudwatch_log_group" "identity_lambda" {
 }
 
 resource "aws_iam_role" "identity_lambda" {
-  count = local.identity_lambda_create ? 1 : 0
+  count = local.identity_lambda_function_create ? 1 : 0
 
   name = local.identity_lambda_name
 
@@ -47,7 +47,7 @@ resource "aws_iam_role" "identity_lambda" {
 }
 
 resource "aws_iam_role_policy" "identity_lambda" {
-  count = local.identity_lambda_create ? 1 : 0
+  count = local.identity_lambda_function_create ? 1 : 0
 
   name = "identity-jwt-authorizer"
   role = aws_iam_role.identity_lambda[0].id
@@ -63,7 +63,7 @@ resource "aws_iam_role_policy" "identity_lambda" {
 }
 
 resource "aws_lambda_function" "identity_lambda" {
-  count = local.identity_lambda_create ? 1 : 0
+  count = local.identity_lambda_function_create ? 1 : 0
 
   function_name = local.identity_lambda_name
   description   = "REQUEST authorizer for ${var.name}: verifies identity access tokens and passes configured API key bearers through."
@@ -113,8 +113,8 @@ resource "aws_apigatewayv2_authorizer" "identity_lambda" {
 
   lifecycle {
     precondition {
-      condition     = length(local.identity_jwt_route_keys) > 0
-      error_message = "identity_jwt is set but no route sets require_identity_jwt = true, so the authorizer would be created and attached to nothing. Mark the routes that need a token, or leave identity_jwt null."
+      condition     = length(local.identity_authorizer_route_keys) > 0
+      error_message = "identity_jwt is set but no route sets require_identity_jwt = true or authorizer = \"identity_jwt\", so the authorizer would be created and attached to nothing. Mark the routes that need a token, or leave identity_jwt null."
     }
   }
 }

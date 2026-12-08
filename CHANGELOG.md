@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## Unreleased
+
+### `http-api`: per-route authorizers and cached Lambda authorizers
+
+**No plan change** for a consumer that sets neither new input. A `routes` entry gains `authorizer`
+(default null): `"NONE"`, `"identity_jwt"` for the identity authorizer, or a key of the new
+`lambda_authorizers` map (default empty), which creates named REQUEST authorizers with their own
+invoke permissions. An entry with `identity = true` runs the identity Lambda authorizer function
+built from `identity_jwt`, so `api_key_prefixes`, `jwks_url` and `signing_public_keys` are now
+accepted in native mode when such an entry exists. Each entry takes `result_ttl_seconds` (default
+0, uncached) and `identity_sources`, required for any TTL above 0. Routes that carry `wpk_` style
+API keys can now sit behind a cached Lambda authorizer keyed on `$request.header.Authorization`
+while browser-only routes stay on the native JWT authorizer. A marked route that selects a named
+authorizer keeps its address, so the switch is an in-place `authorizer_id` update. A native or
+lambda mode identity authorizer is no longer created when every route that would use it selects a
+named authorizer instead. `identity_jwt_route_keys` keeps its meaning and shape. New outputs:
+`lambda_authorizer_ids` and `route_authorizers`. A new check warns when an entry declares
+`identity_sources` and `cors_configuration` is null, because preflights would then 401 (PLAT-127).
+
 ## 2.46.0
 
 Targets 2.46.0.

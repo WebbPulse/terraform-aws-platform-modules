@@ -44,7 +44,7 @@ resource "aws_apigatewayv2_route" "this" {
   route_key          = each.key
   target             = "integrations/${aws_apigatewayv2_integration.this[each.value.integration].id}"
   authorization_type = each.value.authorization_type
-  authorizer_id      = each.value.authorizer_id
+  authorizer_id      = each.value.lambda_authorizer != null ? aws_apigatewayv2_authorizer.lambda[each.value.lambda_authorizer].id : each.value.authorizer_id
 
   authorization_scopes = each.value.authorization_scopes
 
