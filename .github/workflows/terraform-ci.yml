@@ -159,10 +159,25 @@ jobs:
         working-directory: modules/staging-access-gate
         run: node test/run.js
 
+  identity-authorizer-tests:
+    name: identity authorizer tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+
+      - name: node --test shared/identity-authorizer
+        run: node --test shared/identity-authorizer/identity.test.js
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
-    needs: [fmt, resolve, resolver-tests, validate, test, node-tests]
+    needs: [fmt, resolve, resolver-tests, validate, test, node-tests, identity-authorizer-tests]
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was deliberately skipped
@@ -175,7 +190,7 @@ jobs:
             echo "::error::at least one upstream job did not succeed"
             exit 1
           fi
-          for required in fmt resolve resolver-tests; do
+          for required in fmt resolve resolver-tests identity-authorizer-tests; do
             result="$(echo "$RESULTS" | jq -r --arg job "$required" '.[$job].result')"
             if [ "$result" != "success" ]; then
               echo "::error::$required did not succeed: $result"
