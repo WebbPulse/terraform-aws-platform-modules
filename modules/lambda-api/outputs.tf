@@ -1,0 +1,121 @@
+output "function_name" {
+  description = "Name of the API function, for an alarm dimension or a log query."
+  value       = local.api_function.function_name
+}
+
+output "function_arn" {
+  description = "Unqualified ARN of the API function."
+  value       = local.api_function.arn
+}
+
+output "code_delivery" {
+  description = "Who moves the code: ci or terraform."
+  value       = var.code_delivery
+}
+
+output "version" {
+  description = "Version the API alias pointed at when Terraform last read it. With code_delivery ci this lags the deploy job until the next refresh."
+  value       = local.api_alias.function_version
+}
+
+output "alias_name" {
+  description = "Name of the API function's alias. Pass it to the http-api module as the integration's lambda_qualifier."
+  value       = local.api_alias.name
+}
+
+output "alias_arn" {
+  description = "Qualified ARN of the API function's alias, for an invoke from another service."
+  value       = local.api_alias.arn
+}
+
+output "alias_invoke_arn" {
+  description = "Invoke ARN of the API function's alias. Pass it to the http-api module as the integration's lambda_invoke_arn."
+  value       = local.api_alias.invoke_arn
+}
+
+output "http_api_integration" {
+  description = "The integration fields the http-api module needs to invoke the alias, ready to drop into its integrations map: integrations = { app = module.api_lambda.http_api_integration }."
+  value = {
+    lambda_function_name           = local.api_function.function_name
+    lambda_invoke_arn              = local.api_alias.invoke_arn
+    lambda_qualifier               = local.api_alias.name
+    lambda_permission_statement_id = var.lambda_permission_statement_id
+  }
+}
+
+output "log_group_name" {
+  description = "Name of the API function's log group."
+  value       = aws_cloudwatch_log_group.this["api"].name
+}
+
+output "log_group_arn" {
+  description = "ARN of the API function's log group."
+  value       = aws_cloudwatch_log_group.this["api"].arn
+}
+
+output "role_name" {
+  description = "Name of the API function's execution role."
+  value       = aws_iam_role.this["api"].name
+}
+
+output "role_arn" {
+  description = "ARN of the API function's execution role."
+  value       = aws_iam_role.this["api"].arn
+}
+
+output "worker_role_name" {
+  description = "Name of the role every worker shares, null without workers. Attach the event source's read grants to it."
+  value       = try(aws_iam_role.this["worker"].name, null)
+}
+
+output "worker_role_arn" {
+  description = "ARN of the role every worker shares, null without workers."
+  value       = try(aws_iam_role.this["worker"].arn, null)
+}
+
+output "workers" {
+  description = "Per worker key: function_name, function_arn, alias_arn, alias_invoke_arn, version, extra_alias_arns (alias name to ARN), role_name, role_arn and log_group_name. Wire event source mappings to alias_arn or an extra alias, never the unqualified function."
+  value = {
+    for k, w in var.workers : k => {
+      function_name    = local.function_resources[k].function_name
+      function_arn     = local.function_resources[k].arn
+      alias_arn        = local.alias_resources["${k}/${var.alias_name}"].arn
+      alias_invoke_arn = local.alias_resources["${k}/${var.alias_name}"].invoke_arn
+      version          = local.alias_resources["${k}/${var.alias_name}"].function_version
+      extra_alias_arns = { for a in w.extra_aliases : a => local.alias_resources["${k}/${a}"].arn }
+      role_name        = aws_iam_role.this["worker"].name
+      role_arn         = aws_iam_role.this["worker"].arn
+      log_group_name   = aws_cloudwatch_log_group.this[k].name
+    }
+  }
+}
+
+output "deploy_targets" {
+  description = "Function name to the alias names the deploy job moves after publishing it: alias_name first, then the worker's extra_aliases."
+  value       = local.deploy_targets
+}
+
+output "deploy_policy_json" {
+  description = "Policy for the deploy job's role: UpdateFunctionCode, PublishVersion, GetFunction and GetFunctionConfiguration on every function and its versions, GetAlias and UpdateAlias on every alias, and s3:GetObject and GetObjectVersion under the artifact prefix. Attach it in the plane that owns the deploy role."
+  value       = local.deploy_policy_json
+}
+
+output "warm_ping_rule_arn" {
+  description = "ARN of the EventBridge rule that pings the alias, null when warm_ping is off."
+  value       = one(aws_cloudwatch_event_rule.warm_ping[*].arn)
+}
+
+output "warm_ping_input" {
+  description = "The event the warm ping sends, null when warm_ping is off."
+  value       = var.warm_ping ? local.warm_ping_input : null
+}
+
+output "pruner_function_name" {
+  description = "Name of the version pruner, null when prune_versions is off. Invoke it by hand to prune at once."
+  value       = one(aws_lambda_function.pruner[*].function_name)
+}
+
+output "pruner_log_group_name" {
+  description = "Log group of the version pruner, null when prune_versions is off. A run that could not delete a version logs a line with level ERROR."
+  value       = one(aws_cloudwatch_log_group.pruner[*].name)
+}

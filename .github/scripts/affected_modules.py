@@ -22,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VALIDATE_SKIP = ("modules/acm-certificate", "modules/staging-dns")
+VALIDATE_SKIP = ("modules/acm-certificate", "modules/ses-mail-domain", "modules/staging-dns")
 """Directories that cannot validate standalone; they need a caller supplied alias."""
 
 FULL_PATHS = (

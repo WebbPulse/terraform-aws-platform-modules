@@ -99,6 +99,7 @@ resource "aws_lambda_permission" "this" {
   statement_id  = each.value.statement_id
   action        = "lambda:InvokeFunction"
   function_name = each.value.lambda_function_name
+  qualifier     = each.value.lambda_qualifier
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
 }
