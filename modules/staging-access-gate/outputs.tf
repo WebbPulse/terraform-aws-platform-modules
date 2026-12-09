@@ -128,3 +128,13 @@ output "cookie_domain" {
   description = "Domain the signed session cookies are scoped to, echoed back so a consumer passes the same value to anything minting cookies rather than restating the staging apex."
   value       = var.cookie_domain
 }
+
+output "ci_reader_policy_statements" {
+  description = "IAM statements, in the github-actions-role policy_statements shape, that let a deploy or e2e role read the origin verification and signing key parameters: ssm:GetParameter on both parameter ARNs, and kms:Decrypt on the account's aws/ssm key only through SSM in this region. The KMS resource is the key the parameters are encrypted with, never *. Sids are ReadGateParameters and DecryptGateParameters, so concat them into a policy that has no statements of those names."
+  value       = local.ci_reader_policy_statements
+}
+
+output "spa_frontend_access_gate" {
+  description = "The object spa-frontend's access_gate input takes, built from this gate. The origin verification header value stays out of it and goes to access_gate_origin_verify_header_value separately, as spa-frontend documents. login_origin_id, sign_spa_shell and the API proxy members are left to spa-frontend's defaults; merge() them in to override."
+  value       = local.spa_frontend_access_gate
+}

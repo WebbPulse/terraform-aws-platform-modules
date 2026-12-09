@@ -99,3 +99,33 @@ locals {
 data "aws_region" "current" {}
 
 data "aws_caller_identity" "current" {}
+
+locals {
+  ci_reader_policy_statements = [
+    {
+      sid       = "ReadGateParameters"
+      actions   = ["ssm:GetParameter"]
+      resources = [aws_ssm_parameter.origin_verify.arn, aws_ssm_parameter.signing_key.arn]
+      condition = null
+    },
+    {
+      sid       = "DecryptGateParameters"
+      actions   = ["kms:Decrypt"]
+      resources = [data.aws_kms_alias.ssm.target_key_arn]
+      condition = {
+        StringEquals = { "kms:ViaService" = ["ssm.${local.region}.amazonaws.com"] }
+      }
+    },
+  ]
+
+  spa_frontend_access_gate = {
+    key_group_id                                           = aws_cloudfront_key_group.signing.id
+    viewer_request_function_arn                            = aws_cloudfront_function.gate.arn
+    login_origin_domain_name                               = local.login_origin_domain_name
+    login_origin_access_control_id                         = aws_cloudfront_origin_access_control.login.id
+    auth_path_pattern                                      = local.auth_path_pattern
+    cache_policy_id_caching_disabled                       = local.cache_policy_caching_disabled
+    origin_request_policy_id_all_viewer_except_host_header = local.origin_request_policy_all_viewer_except_host
+    session_required_path                                  = local.session_required_path
+  }
+}

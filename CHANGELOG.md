@@ -7,6 +7,29 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.50.0
+
+Targets 2.50.0.
+
+### `staging-access-gate`: ready-made CI reader statements and the `spa-frontend` gate object
+
+**No plan change.** Two new outputs replace what every product wrote by hand (PLAT-155).
+
+`ci_reader_policy_statements` is a list in the `github-actions-role` `policy_statements` shape:
+`ReadGateParameters` grants `ssm:GetParameter` on the origin verification and signing key
+parameters, and `DecryptGateParameters` grants `kms:Decrypt` on the key `alias/aws/ssm` resolves to,
+with `kms:ViaService` set to `ssm.<region>.amazonaws.com`. The KMS resource is never `*` or
+`key/*`. Consumers write `concat(..., flatten(module.<gate>[*].ci_reader_policy_statements))`. The
+module now reads `data.aws_kms_alias.ssm`, after the gate's parameters exist, so the alias resolves
+in a new account; a consumer's first plan shows the statements as known after apply.
+
+`spa_frontend_access_gate` is the object `spa-frontend`'s `access_gate` input takes: the seven gate
+fields plus `session_required_path`, which equals what `spa-frontend` derives itself. The origin
+verification secret stays out so the object is not sensitive. Consumers write
+`access_gate = one(module.<gate>[*].spa_frontend_access_gate)`, and `merge()` in `login_origin_id`
+where their distribution already names the login origin. The `spa-frontend-with-access-gate`
+example now uses it.
+
 ## 2.49.0
 
 Targets 2.49.0.
