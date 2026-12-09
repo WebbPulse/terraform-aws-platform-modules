@@ -128,7 +128,7 @@ module "frontend" {
 
   viewer_request_function_arn = one(aws_cloudfront_function.apex_redirect[*].arn)
 
-  access_gate = one(module.gate[*].spa_frontend_access_gate)
+  access_gate = var.staging_access_gate ? module.gate[0].spa_frontend_access_gate : null
 
   create_dns_records = true
   zone_id            = aws_route53_zone.staging.zone_id

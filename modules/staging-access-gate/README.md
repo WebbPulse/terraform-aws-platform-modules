@@ -115,22 +115,42 @@ not start with `ey`, which is where a JWT header begins.
 ## Wiring a CI role and `spa-frontend`
 
 Concatenate the reader statements into the deploy role and pass the gate object straight through,
-rather than restating each field:
+rather than restating each field. Index instance `[0]` behind the same flag that sets the gate's
+`count`:
 
 ```hcl
+module "staging_access_gate" {
+  count = local.staging_gate_enabled ? 1 : 0
+
+  http_api_id               = module.api.api_id
+  viewer_request_handler_js = module.frontend.viewer_request_handler_js
+}
+
 module "deploy_role" {
-  policy_statements = concat(local.deploy_statements, flatten(module.staging_access_gate[*].ci_reader_policy_statements))
+  policy_statements = concat(
+    local.deploy_statements,
+    local.staging_gate_enabled ? module.staging_access_gate[0].ci_reader_policy_statements : [],
+  )
 }
 
 module "frontend" {
-  access_gate                            = one(module.staging_access_gate[*].spa_frontend_access_gate)
-  access_gate_origin_verify_header_value = one(module.staging_access_gate[*].origin_verify_header_value)
+  access_gate                            = local.staging_gate_enabled ? module.staging_access_gate[0].spa_frontend_access_gate : null
+  access_gate_origin_verify_header_value = local.staging_gate_enabled ? module.staging_access_gate[0].origin_verify_header_value : null
 }
 ```
 
-`flatten` yields an empty list when the gate's `count` is 0, where `one` would hand `concat` a
-null, and `one` yields a null `access_gate`, which is what a disabled gate wants. A distribution
-that already names its login origin keeps it with
+Do not write `one(module.staging_access_gate[*].spa_frontend_access_gate)`. A splat over a module
+call depends on the whole module, every output and resource in it, while `[0].<output>` depends on
+that one output. A consumer passes the gate `module.api.api_id` and
+`module.frontend.viewer_request_handler_js`, and usually feeds `module.frontend.frontend_url` into
+the API's CORS origins, so a splat in `module.frontend` closes the loop frontend, gate, API, frontend,
+and `terraform validate` fails with `Error: Cycle`. Neither output the frontend reads depends on the
+API or the frontend, so the indexed form has no cycle. The conditional keeps a disabled gate a null
+`access_gate`, and an empty statement list rather than an index into zero instances. The deploy role
+indexes for the same reason: a splat there is only safe while nothing the gate reads depends on the
+role. `examples/staging-access-gate-consumer-wiring` is this wiring, and CI validates it.
+
+A distribution that already names its login origin keeps it with
 `merge(module.staging_access_gate[0].spa_frontend_access_gate, { login_origin_id = "..." })`,
 since changing the origin id replaces the origin. The KMS grant names the key `alias/aws/ssm`
 resolves to, which encrypts the gate's parameters because they name no key; it is never `*`.
