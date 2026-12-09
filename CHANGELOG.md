@@ -42,7 +42,8 @@ worker tests too.
 
 The `lambda-api` README now documents seeding the artifact: the bootstrap object must exist before
 the first apply, and a publish step can copy the build to `lambda/<artifact-name>/bootstrap.zip`
-when that key is missing.
+when that key is missing, for example with the Artifacts `python-lambda-zip.yml`
+`seed-bootstrap-key` input (PLAT-157).
 
 ## 2.48.0
 

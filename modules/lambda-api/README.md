@@ -162,8 +162,10 @@ deploy job that would upload a build runs only after the functions exist. Seed i
 environment by having the build's publish step copy the zip it built to
 `lambda/<artifact-name>/bootstrap.zip` whenever that key is missing, and point `artifact.s3_key`
 there. Later builds leave the seed alone, and `ci` delivery never reads it again after the first
-apply. Portfolio's publish-zip step does this. The shared Artifacts zip workflow is getting the same
-seed as an option, tracked on its own ticket.
+apply. The shared Artifacts `python-lambda-zip.yml` workflow does this when you set its
+`seed-bootstrap-key` input to `artifact.s3_key`: it copies the uploaded zip there only when the key
+is missing, never overwrites it, and reports `bootstrap-seeded`. See
+[Seeding the bootstrap object](https://github.com/WebbPulse/WebbPulse-Artifacts/blob/84fd30388f224ceecf8317646ce03856b98f29c2/README.md#seeding-the-bootstrap-object).
 
 ## Handler contract
 
