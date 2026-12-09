@@ -230,11 +230,31 @@ locals {
     IDENTITY_REFRESH_USER_INDEX = local.refresh_user_index_name
   }
 
-  users_stream_environment = var.users_stream_enabled ? {
-    AWS_LWA_PASS_THROUGH_PATH    = var.users_stream_events_path
-    IDENTITY_EVENTS_PATH         = var.users_stream_events_path
-    IDENTITY_USERS_KEY_ATTRIBUTE = var.users_key_attribute
-  } : {}
+  users_stream_environment = var.users_stream_enabled ? merge(
+    var.users_stream_lwa_pass_through_enabled ? {
+      AWS_LWA_PASS_THROUGH_PATH = var.users_stream_events_path
+    } : {},
+    {
+      IDENTITY_EVENTS_PATH         = var.users_stream_events_path
+      IDENTITY_USERS_KEY_ATTRIBUTE = var.users_key_attribute
+    },
+  ) : {}
+
+  users_stream_function_name = var.identity_function_qualifier == null || var.identity_function_name == null ? var.identity_function_name : "${var.identity_function_name}:${var.identity_function_qualifier}"
+
+  additional_identity_role_grants = ["tables", "signing", "mfa"]
+
+  additional_roles_by_grant = {
+    for grant in local.additional_identity_role_grants : grant => {
+      for key, role in var.additional_identity_roles : key => role if contains(role.grants, grant)
+    }
+  }
+
+  users_stream_additional_roles = {
+    for key, role in var.additional_identity_roles : key => role if role.users_stream
+  }
+
+  users_stream_on_identity_role = length(local.users_stream_additional_roles) == 0
 
   users_stream_policy_actions = [
     "dynamodb:DescribeStream",
