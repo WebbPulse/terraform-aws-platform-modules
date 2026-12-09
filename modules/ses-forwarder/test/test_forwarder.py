@@ -367,3 +367,25 @@ def test_a_client_missing_an_operation_is_rejected() -> None:
     """A client that cannot serve the forwarder fails at startup, not mid-message."""
     with pytest.raises(TypeError):
         forwarder._require(object(), forwarder.S3Client)
+
+
+@pytest.mark.parametrize(
+    ("routes", "destination"),
+    [
+        ({"routes": {"tyler+mail-prod@webbpulse.com": ["root@gmail.com"]}, "default": ["catchall@gmail.com"]}, "root@gmail.com"),
+        ({"routes": {"@webbpulse.com": ["domain@gmail.com"]}, "default": ["catchall@gmail.com"]}, "domain@gmail.com"),
+        ({"routes": {}, "default": ["catchall@gmail.com"]}, "catchall@gmail.com"),
+    ],
+)
+def test_a_plus_addressed_recipient_is_forwarded_with_from_rewritten_and_reply_to_kept(routes: dict[str, object], destination: str) -> None:
+    """AWS root mail goes to plus-addresses, so `tyler+mail-prod@` must route like any address and stay repliable."""
+    harness = Harness(routes=routes)
+    harness.store("msg-1", load("plain.eml"))
+    result = harness.run(make_event(recipients=("tyler+mail-prod@webbpulse.com",)))
+
+    assert result["outcome"] == "forwarded"
+    assert harness.ses.requests[0]["Destination"] == {"ToAddresses": [destination]}
+    message = parse(sent_message(harness))
+    assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
+    assert message["From"].addresses[0].display_name == "Jane Doe via webbpulse"
+    assert message["Reply-To"].addresses[0].addr_spec == "jane@example.org"
