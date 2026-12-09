@@ -43,7 +43,7 @@ resource "aws_iam_role_policy" "this" {
   lifecycle {
     precondition {
       condition     = length(distinct(local.all_statement_sids)) == length(local.all_statement_sids)
-      error_message = "A policy_statements sid collides with a preset statement's sid. The presets use LambdaImageDeploy, LambdaSmokeInvoke, EcrAuth, EcrPush, EcrPull, SpaSync and SpaInvalidate; rename the hand written statement, or drop it when the preset already grants it."
+      error_message = "A policy_statements sid collides with a preset statement's sid. The presets use LambdaImageDeploy, LambdaSmokeInvoke, LambdaZipDeploy, EcrAuth, EcrPush, EcrPull, SpaSync and SpaInvalidate; rename the hand written statement, or drop it when the preset already grants it."
     }
   }
 }

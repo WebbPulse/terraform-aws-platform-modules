@@ -44,6 +44,7 @@ module "github_actions_role" {
 | `inline_policy_name` | Name of the single inline policy carrying `policy_statements` | `"deploy-permissions"` |
 | `policy_statements` | Statements of the inline deploy policy; empty creates no inline policy | `[]` |
 | `lambda_image_deploy` | Preset: `{ function_arns, invoke_function_arns }` for image deploys and a smoke invoke | `null` |
+| `lambda_zip_deploy` | Preset: `{ function_arns }` for zip deploys that publish a version and move an alias | `null` |
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
 | `spa_deploy` | Preset: `{ bucket_arns, distribution_arns }` for an S3 sync and CloudFront invalidation | `null` |
 
@@ -67,6 +68,7 @@ The presets append fixed statements after `policy_statements` in the same inline
 | --- | --- | --- |
 | `lambda_image_deploy` | `LambdaImageDeploy` | `lambda:UpdateFunctionCode`, `PublishVersion`, `GetFunction`, `GetFunctionConfiguration`, `GetFunctionCodeSigningConfig` on `function_arns` |
 | `lambda_image_deploy` | `LambdaSmokeInvoke` | `lambda:InvokeFunction` on `invoke_function_arns`; null reuses `function_arns`, `[]` drops the statement |
+| `lambda_zip_deploy` | `LambdaZipDeploy` | `lambda:GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `PublishVersion`, `GetAlias`, `UpdateAlias` on each of `function_arns` and `<arn>:*` |
 | `ecr_push` | `EcrAuth` | `ecr:GetAuthorizationToken` on `*` |
 | `ecr_push` | `EcrPush` | layer upload, `PutImage`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer`, `GetRepositoryPolicy` on `repository_arns` |
 | `ecr_push` | `EcrPull` | `BatchCheckLayerAvailability`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer` on `pull_repository_arns`, omitted when empty |
@@ -111,6 +113,12 @@ The presets append fixed statements after `policy_statements` in the same inline
   if a workflow really sets the policy.
 - `lambda_image_deploy` takes unqualified function ARNs. A `lambda:InvokeFunction` grant on the
   unqualified ARN covers `$LATEST` only, which is what a post deploy smoke invoke calls.
+- `lambda_zip_deploy` also takes unqualified function ARNs and adds `<arn>:*` itself, so the
+  deploy job can publish versions and move any alias. With `lambda-api`, pass
+  `concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn])`,
+  or build the ARNs from the function names so the policy does not wait on the functions. It
+  grants the same Lambda actions as `lambda-api`'s `deploy_policy_json` but not its artifact
+  `s3:GetObject`; grant that through `policy_statements`.
 - One inline policy only, subject to the 10240-character inline limit; attach managed policies
   from outside using `role_name`. The GitHub side (`AWS_DEPLOY_ROLE_ARN`, `id-token: write`) is
   the consumer's to set.
