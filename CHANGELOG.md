@@ -7,7 +7,9 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## Unreleased
+## 2.49.0
+
+Targets 2.49.0.
 
 ### `lambda-event-source`: per-mapping SQS visibility check
 
