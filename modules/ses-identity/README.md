@@ -49,7 +49,7 @@ resource "aws_iam_role_policy" "api_ses" {
 | `set_feedback_attributes` | Manage the feedback attribute at all | `true` |
 | `reputation_metrics_enabled` | Publish per configuration set reputation metrics | `true` |
 | `sending_enabled` | Allow sending through this configuration set | `true` |
-| `tls_policy` | `REQUIRE` or `OPTIONAL`; null omits the delivery options block | `null` |
+| `tls_policy` | `REQUIRE` or `OPTIONAL`; null leaves the policy unset | `null` |
 | `vdm_options_enabled` | Write the configuration set's `vdm_options` block | `false` |
 | `manage_account_vdm_attributes` | Manage the account wide VDM attributes | `false` |
 | `notification_topic_arn` | SNS topic the event destination publishes to; null creates none | `null` |
@@ -106,9 +106,12 @@ resource "aws_iam_role_policy" "api_ses" {
   configuration set scoped. Exactly one module instance per account and region may set it true, and
   two that do will fight on every plan. It defaults to false for that reason, and
   `vdm_options_enabled` (which is per configuration set) is the one most products want.
-- `tls_policy` defaults to null, which leaves the `delivery_options` block out entirely rather than
-  writing the service default into it. Setting it to `OPTIONAL` is not the same as leaving it null:
-  one is a managed attribute that will be corrected on drift, the other is unmanaged.
+- `tls_policy` defaults to null, which writes an empty `delivery_options` block rather than the
+  service default. The block is always written because SES returns `DeliveryOptions` for every
+  configuration set, which the provider reads back as a block with `max_delivery_seconds = 0`; a
+  configuration that leaves the block out plans `max_delivery_seconds 0 -> null` on every run.
+  Setting `tls_policy` to `OPTIONAL` is not the same as leaving it null: one is a managed attribute
+  that will be corrected on drift, the other is unmanaged.
 - The `send_policy_json` output grants `ses:SendEmail` on the identity and the configuration set
   together. Both resources are needed: a grant naming only the identity is denied the moment the
   send names a configuration set, with an AccessDenied that names neither.

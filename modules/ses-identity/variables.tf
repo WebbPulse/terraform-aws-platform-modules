@@ -76,7 +76,7 @@ variable "sending_enabled" {
 }
 
 variable "tls_policy" {
-  description = "Delivery TLS policy on the configuration set, REQUIRE or OPTIONAL. Null leaves the delivery options block out entirely."
+  description = "Delivery TLS policy on the configuration set, REQUIRE or OPTIONAL. Null writes an empty delivery options block and leaves the policy to the SES default."
   type        = string
   default     = null
   nullable    = true

@@ -27,12 +27,8 @@ resource "aws_sesv2_configuration_set" "this" {
     sending_enabled = var.sending_enabled
   }
 
-  dynamic "delivery_options" {
-    for_each = var.tls_policy == null ? [] : [var.tls_policy]
-
-    content {
-      tls_policy = delivery_options.value
-    }
+  delivery_options {
+    tls_policy = var.tls_policy
   }
 
   dynamic "vdm_options" {
