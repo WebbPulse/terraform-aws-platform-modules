@@ -62,3 +62,22 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "key_service_role_names" {
+  description = <<-EOT
+    Names of the product service roles that create an org's KEK at org creation, unwrap it, and
+    delete it to shred the org. The module attaches its key-service policy to each, by position, so
+    append new names at the end. The policy grants kms:GenerateDataKeyWithoutPlaintext and
+    kms:Decrypt on the one pooled key under encryption context product = <product> with an org_id,
+    kms:RotateKeyOnDemand on that key, and PutItem, GetItem, Query and DeleteItem on the key store.
+    It never grants key creation, aliases or key deletion.
+  EOT
+
+  type    = list(string)
+  default = []
+
+  validation {
+    condition     = alltrue([for name in var.key_service_role_names : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", name))])
+    error_message = "Every key_service_role_names entry must be an IAM role name, 1 to 64 characters, not an ARN."
+  }
+}

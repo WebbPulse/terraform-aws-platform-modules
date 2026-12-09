@@ -35,8 +35,9 @@ module "tenant_foundation" {
   product     = "example"
   environment = "staging"
 
-  service_role_names = [aws_iam_role.api.name]
-  api_base_url       = "https://api.staging.example.com"
+  service_role_names     = [aws_iam_role.api.name]
+  key_service_role_names = [aws_iam_role.api.name]
+  api_base_url           = "https://api.staging.example.com"
 }
 
 output "stripe_webhook_url" {
@@ -47,4 +48,14 @@ output "stripe_webhook_url" {
 output "stripe_webhook_secret_parameter_name" {
   description = "SSM parameter to put the Stripe signing secret into."
   value       = module.tenant_foundation.stripe_webhook_secret_parameter_name
+}
+
+output "pooled_key_arn" {
+  description = "ARN of the pooled tenant key that wraps every org's KEK."
+  value       = module.tenant_foundation.pooled_key_arn
+}
+
+output "key_store_table_name" {
+  description = "Key-store table holding the wrapped KEK of each org."
+  value       = module.tenant_foundation.key_store_table_name
 }
