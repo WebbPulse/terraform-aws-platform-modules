@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.55.0
+
+Targets 2.55.0.
+
+### `tenant-foundation`: new module, the Stripe billing webhook endpoint
+
+**No plan change** for existing consumers; this is a new module (PLAT-244). It creates a
+standard-tier SSM SecureString under the AWS managed `aws/ssm` key for the Stripe webhook signing
+secret, `/<product>/<environment>/stripe/webhook-signing-secret` by default, seeded with a
+placeholder and ignored after the create so the real `whsec_` value is put out of band from
+1Password. A managed policy `<product>-<environment>-stripe-webhook` grants `ssm:GetParameter` on
+that one parameter and attaches by position to every `service_role_names` role. `api_base_url`
+feeds the `stripe_webhook_url` output, the shared `/billing/stripe/webhook` route to register with
+Stripe. Nothing here costs anything at rest.
+
+The pooled tenant key with its per-org KEK store (Tyler, PLAT-241, 2026-12-09), the tenant-access
+role and the metering schedules follow in later releases.
+
 ## 2.54.0
 
 Targets 2.54.0.
