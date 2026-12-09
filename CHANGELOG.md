@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.51.0
+
+Targets 2.51.0.
+
+### `github-actions-role`: `lambda_zip_deploy` preset
+
+**No plan change.** New `lambda_zip_deploy` input (default null), `{ function_arns = list(string) }`,
+for deploy jobs that publish a zip to a Lambda function and move its alias, as the `lambda-api`
+deploy job does (PLAT-234). It adds one `LambdaZipDeploy` statement granting `lambda:GetFunction`,
+`GetFunctionConfiguration`, `UpdateFunctionCode`, `PublishVersion`, `GetAlias` and `UpdateAlias` on
+each function ARN and on `<arn>:*`, which covers its versions and aliases. The ARNs must be
+unqualified, there is no wildcard function, and no `lambda:InvokeFunction`. It replaces the
+statement WebbPulse-Terraform and CarModPicker each wrote by hand for their `-api` and `-worker`
+functions. From `lambda-api`, pass
+`concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn])`
+or ARNs built from the function names. The artifact `s3:GetObject` grant in `lambda-api`'s
+`deploy_policy_json` is not part of the preset.
+
 ## 2.50.0
 
 Targets 2.50.0.

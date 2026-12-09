@@ -198,6 +198,32 @@ variable "lambda_image_deploy" {
   }
 }
 
+variable "lambda_zip_deploy" {
+  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement joins policy_statements in the same inline policy. Null, the default, adds nothing."
+  type = object({
+    function_arns = list(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.lambda_zip_deploy == null || length(try(var.lambda_zip_deploy.function_arns, [])) > 0
+    error_message = "lambda_zip_deploy needs at least one function_arns entry."
+  }
+
+  validation {
+    condition = var.lambda_zip_deploy == null || alltrue([
+      for arn in try(var.lambda_zip_deploy.function_arns, []) :
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))
+    ])
+    error_message = "Every lambda_zip_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>; the preset adds the :* qualifier itself."
+  }
+
+  validation {
+    condition     = var.lambda_zip_deploy == null || length(distinct(try(var.lambda_zip_deploy.function_arns, []))) == length(try(var.lambda_zip_deploy.function_arns, []))
+    error_message = "lambda_zip_deploy.function_arns contains a duplicate entry."
+  }
+}
+
 variable "ecr_push" {
   description = "Preset for pushing images to ECR. Adds ecr:GetAuthorizationToken on * (sid EcrAuth), the layer upload, PutImage and read actions on repository_arns (sid EcrPush), and the four pull actions on pull_repository_arns, for example a shared base image in another account (sid EcrPull). ecr:SetRepositoryPolicy is deliberately left out; grant it through policy_statements if a workflow really sets a repository policy. Null, the default, adds nothing."
   type = object({

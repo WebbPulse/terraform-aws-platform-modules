@@ -82,6 +82,114 @@ run "an_empty_invoke_list_drops_the_invoke_statement" {
   }
 }
 
+run "the_zip_preset_grants_exactly_the_alias_deploy_actions_on_each_function_and_its_qualifiers" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = [
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker",
+      ]
+    }
+  }
+
+  assert {
+    condition = jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement == [
+      {
+        Sid    = "LambdaZipDeploy"
+        Effect = "Allow"
+        Action = [
+          "lambda:GetFunction",
+          "lambda:GetFunctionConfiguration",
+          "lambda:UpdateFunctionCode",
+          "lambda:PublishVersion",
+          "lambda:GetAlias",
+          "lambda:UpdateAlias",
+        ]
+        Resource = [
+          "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+          "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*",
+          "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker",
+          "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:*",
+        ]
+      },
+    ]
+    error_message = "The zip preset must add one LambdaZipDeploy statement granting exactly the six deploy and alias actions on each function and its :* qualifiers, with no wildcard function and no invoke."
+  }
+}
+
+run "the_zip_preset_defaults_to_adding_nothing" {
+  command = plan
+
+  variables {
+    policy_statements = [
+      {
+        sid       = "CodeArtifactToken"
+        actions   = ["codeartifact:GetAuthorizationToken"]
+        resources = ["*"]
+      },
+    ]
+  }
+
+  assert {
+    condition     = jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement == [{ Effect = "Allow", Action = "codeartifact:GetAuthorizationToken", Resource = "*", Sid = "CodeArtifactToken" }]
+    error_message = "With lambda_zip_deploy unset the inline policy must be exactly the rendered policy_statements, so an existing caller plans no change."
+  }
+}
+
+run "no_statements_and_no_presets_still_create_no_policy" {
+  command = plan
+
+  assert {
+    condition     = length(aws_iam_role_policy.this) == 0
+    error_message = "With every preset null and no policy_statements the module must create no inline policy, exactly as before the zip preset existed."
+  }
+}
+
+run "a_qualified_zip_function_arn_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*"]
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}
+
+run "an_empty_zip_function_list_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = []
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}
+
+run "a_hand_written_lambda_zip_deploy_sid_is_rejected" {
+  command = plan
+
+  variables {
+    policy_statements = [
+      {
+        sid       = "LambdaZipDeploy"
+        actions   = ["lambda:UpdateAlias"]
+        resources = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*"]
+      },
+    ]
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+    }
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}
+
 run "the_ecr_preset_grants_auth_push_and_pull_without_set_repository_policy" {
   command = plan
 

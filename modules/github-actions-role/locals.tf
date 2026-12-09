@@ -30,6 +30,15 @@ locals {
     "lambda:GetFunctionCodeSigningConfig",
   ]
 
+  lambda_zip_deploy_actions = [
+    "lambda:GetFunction",
+    "lambda:GetFunctionConfiguration",
+    "lambda:UpdateFunctionCode",
+    "lambda:PublishVersion",
+    "lambda:GetAlias",
+    "lambda:UpdateAlias",
+  ]
+
   ecr_push_actions = [
     "ecr:BatchCheckLayerAvailability",
     "ecr:InitiateLayerUpload",
@@ -73,6 +82,13 @@ locals {
         sid       = "LambdaSmokeInvoke"
         actions   = tolist(["lambda:InvokeFunction"])
         resources = tolist(local.lambda_invoke_function_arns)
+      },
+    ],
+    var.lambda_zip_deploy == null ? [] : [
+      {
+        sid       = "LambdaZipDeploy"
+        actions   = tolist(local.lambda_zip_deploy_actions)
+        resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : [arn, "${arn}:*"]]))
       },
     ],
     var.ecr_push == null ? [] : [
