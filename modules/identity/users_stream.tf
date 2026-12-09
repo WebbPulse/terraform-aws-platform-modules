@@ -39,7 +39,7 @@ resource "aws_lambda_event_source_mapping" "users_purge" {
 }
 
 resource "aws_iam_role_policy" "users_stream" {
-  count = var.users_stream_enabled && var.attach_role_policies && local.users_stream_on_identity_role ? 1 : 0
+  count = var.users_stream_enabled && local.attach_identity_role_policies && local.users_stream_on_identity_role ? 1 : 0
 
   name   = "identity-users-stream"
   role   = var.identity_role_name

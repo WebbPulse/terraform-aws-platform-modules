@@ -267,3 +267,98 @@ run "an_unknown_grant_name_is_rejected" {
 
   expect_failures = [var.additional_identity_roles]
 }
+
+run "the_additional_roles_get_their_grants_without_an_identity_role" {
+  command = plan
+
+  variables {
+    identity_role_name            = null
+    attach_identity_role_policies = false
+    additional_identity_roles = {
+      api    = { role_name = "example-staging-lambda-api" }
+      worker = { role_name = "example-staging-worker", grants = ["tables"] }
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.identity_tables) == 0 && length(aws_iam_role_policy.identity_signing) == 0 && length(aws_iam_role_policy.identity_mfa) == 0 && length(aws_iam_role_policy.users_stream) == 0
+    error_message = "With attach_identity_role_policies false nothing may be attached to identity_role_name."
+  }
+
+  assert {
+    condition     = keys(aws_iam_role_policy.additional_role_tables) == ["api", "worker"] && keys(aws_iam_role_policy.additional_role_signing) == ["api"] && keys(aws_iam_role_policy.additional_role_mfa) == ["api"]
+    error_message = "The additional roles must keep their grants when there is no legacy identity role."
+  }
+}
+
+run "the_users_stream_targets_an_additional_role_without_an_identity_role" {
+  command = plan
+
+  variables {
+    identity_role_name                    = null
+    attach_identity_role_policies         = false
+    users_stream_enabled                  = true
+    users_table_stream_arn                = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"
+    identity_function_name                = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+    users_stream_lwa_pass_through_enabled = false
+    additional_identity_roles = {
+      api    = { role_name = "example-staging-lambda-api" }
+      worker = { role_name = "example-staging-worker", users_stream = true, grants = ["tables"] }
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.users_stream) == 0 && keys(aws_iam_role_policy.additional_role_users_stream) == ["worker"]
+    error_message = "The stream read grant must go to the worker entry and nowhere else."
+  }
+
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.users_purge) == 1 && aws_lambda_event_source_mapping.users_purge[0].function_name == var.identity_function_name
+    error_message = "The purge mapping must still be created, targeting the worker function."
+  }
+}
+
+run "a_missing_identity_role_is_rejected_while_its_policies_are_on" {
+  command = plan
+
+  variables {
+    identity_role_name = null
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker" }
+    }
+  }
+
+  expect_failures = [var.identity_role_name]
+}
+
+run "a_users_stream_with_no_grantee_is_rejected" {
+  command = plan
+
+  variables {
+    identity_role_name            = null
+    attach_identity_role_policies = false
+    users_stream_enabled          = true
+    users_table_stream_arn        = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"
+    identity_function_name        = "example-staging-worker"
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker" }
+    }
+  }
+
+  expect_failures = [var.attach_identity_role_policies]
+}
+
+run "attach_identity_role_policies_defaults_to_today" {
+  command = plan
+
+  variables {
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker" }
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.identity_tables) == 1 && length(aws_iam_role_policy.identity_signing) == 1 && length(aws_iam_role_policy.identity_mfa) == 1
+    error_message = "Leaving attach_identity_role_policies unset must keep every identity_role_name policy, so existing consumers plan no change."
+  }
+}

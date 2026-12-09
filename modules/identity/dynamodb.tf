@@ -67,7 +67,7 @@ resource "aws_dynamodb_table" "this" {
 }
 
 resource "aws_iam_role_policy" "identity_tables" {
-  count = var.attach_role_policies && length(local.all_tables) > 0 ? 1 : 0
+  count = local.attach_identity_role_policies && length(local.all_tables) > 0 ? 1 : 0
 
   name   = "identity-tables"
   role   = var.identity_role_name

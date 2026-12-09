@@ -130,6 +130,7 @@ Land the tables first and add `oauth_server_mcp_resource_url` once the compositi
 | `registrable_domain` | Registrable domain for the refresh cookie and the WebAuthn RP ID. A bare domain, not a URL. | required |
 | `identity_role_name` | Role name the signing, MFA and table policies attach to. | `null` |
 | `attach_role_policies` | Create the role policies. The counts read this, not the role name. | `true` |
+| `attach_identity_role_policies` | Create the policies on `identity_role_name`. Set `false`, with `identity_role_name` null, when `additional_identity_roles` carries every grant. With the stream on, an entry must then set `users_stream`. | `true` |
 | `identity_role_arn` | Role ARN named as a principal in the generated KMS key policies. | `null` |
 | `signing_key_count` | How many signing keys exist, 1 to 4. | `1` |
 | `active_signing_key` | Zero based index of the key that signs. Sets the order of `signing_key_arns`. | `0` |
@@ -325,7 +326,11 @@ and `<app>-worker`. `additional_identity_roles` gives each of them the grants `i
 gets: the table grant, the signing grant, and the MFA grant when that key exists. Each entry's inline
 policies are named `identity-<key>-tables`, `identity-<key>-signing`, `identity-<key>-mfa` and, for
 the stream role, `identity-<key>-users-stream`. The policies count off `attach_role_policies` and
-the map's keys, so a role created in the same apply does not make the plan fail. The KMS key
+the map's keys, so a role created in the same apply does not make the plan fail. They do not need
+`identity_role_name`: once a product's per-domain identity function is gone, set
+`attach_identity_role_policies = false` and leave `identity_role_name` null, and only the
+additional roles get policies. With `users_stream_enabled`, the entry with `users_stream = true`
+then takes the stream grant and `identity_function_name` names its function. The KMS key
 policies are untouched: they already delegate to IAM through the account root statement, so the
 inline policies are enough.
 

@@ -75,13 +75,13 @@ variable "registrable_domain" {
 }
 
 variable "identity_role_name" {
-  description = "Name of the identity Lambda's IAM role, which is what an aws_iam_role_policy takes as its role argument. The module attaches the signing and table policies to it. Usually module.lambda_domain[\"identity\"].role_id. Leave null, with attach_role_policies false, to create no role policies at all and attach the policy JSON outputs by hand."
+  description = "Name of the identity Lambda's IAM role, which is what an aws_iam_role_policy takes as its role argument. The module attaches the signing and table policies to it. Usually module.lambda_domain[\"identity\"].role_id. Leave null, with attach_identity_role_policies false, when there is no legacy identity role and additional_identity_roles carries the grants, or with attach_role_policies false to create no role policies at all and attach the policy JSON outputs by hand."
   type        = string
   default     = null
 
   validation {
-    condition     = !var.attach_role_policies || var.identity_role_name != null
-    error_message = "attach_role_policies is true but identity_role_name is null. Pass the identity Lambda's role name, or set attach_role_policies to false to create no role policies."
+    condition     = !(var.attach_role_policies && var.attach_identity_role_policies) || var.identity_role_name != null
+    error_message = "attach_role_policies and attach_identity_role_policies are true but identity_role_name is null. Pass the identity Lambda's role name, set attach_identity_role_policies to false when additional_identity_roles carries the grants, or set attach_role_policies to false to create no role policies."
   }
 }
 
@@ -93,6 +93,18 @@ variable "attach_role_policies" {
   validation {
     condition     = var.attach_role_policies || !var.users_stream_enabled
     error_message = "attach_role_policies is false but users_stream_enabled is true. CreateEventSourceMapping checks the function role can read the stream during the create call, and the mapping is created by this module, so it can only be ordered behind a grant this module also creates. Leave attach_role_policies true on the apply that wires the stream, or leave users_stream_enabled false and build the mapping yourself from the users_stream_policy_json output."
+  }
+}
+
+variable "attach_identity_role_policies" {
+  description = "Set false to create no policies on identity_role_name while attach_role_policies still attaches the additional_identity_roles policies. This is for a product whose per-domain identity function is gone and whose lambda-api roles hold the grants, so there is no identity_role_name to pass. Like attach_role_policies it is a plan-time boolean, because identity_role_name != null is unknown at plan time when the role is still to be created. The identity_role_name policies count off attach_role_policies && attach_identity_role_policies. It cannot be false while users_stream_enabled is true unless an additional_identity_roles entry sets users_stream, since the stream read grant would otherwise land on no role."
+  type        = bool
+  default     = true
+  nullable    = false
+
+  validation {
+    condition     = var.attach_identity_role_policies || !var.users_stream_enabled || anytrue([for role in values(var.additional_identity_roles) : role.users_stream])
+    error_message = "attach_identity_role_policies is false and users_stream_enabled is true, but no additional_identity_roles entry sets users_stream. The stream read grant would land on no role and CreateEventSourceMapping would fail. Set users_stream = true on the entry whose function the mapping targets."
   }
 }
 
@@ -818,7 +830,9 @@ variable "additional_identity_roles" {
                     users stream read grant follows users_stream, not this set
 
     The policies count off attach_role_policies and the map's keys, both known at plan time, so a
-    role_name that is still to be created does not break the plan. The signing and MFA keys need no
+    role_name that is still to be created does not break the plan. They do not depend on
+    identity_role_name: set attach_identity_role_policies false and leave identity_role_name null
+    when these roles are the only ones that need the grants. The signing and MFA keys need no
     change: their key policies already delegate to IAM through the account root statement, so the
     inline policies alone are enough. Do not repeat identity_role_name here.
   EOT
