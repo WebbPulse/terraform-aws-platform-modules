@@ -74,6 +74,28 @@ locals {
     "s3:ListBucket",
   ]
 
+  codeartifact_read_actions = [
+    "codeartifact:DescribePackageVersion",
+    "codeartifact:DescribeRepository",
+    "codeartifact:GetPackageVersionAsset",
+    "codeartifact:GetPackageVersionReadme",
+    "codeartifact:GetRepositoryEndpoint",
+    "codeartifact:ListPackageVersionAssets",
+    "codeartifact:ListPackageVersionDependencies",
+    "codeartifact:ListPackageVersions",
+    "codeartifact:ListPackages",
+    "codeartifact:ReadFromRepository",
+  ]
+
+  needs_current_region = var.codeartifact_read != null && try(var.codeartifact_read.region, null) == null
+
+  codeartifact_arn_prefix = var.codeartifact_read == null ? null : format(
+    "arn:%s:codeartifact:%s:%s",
+    one(data.aws_partition.current[*].partition),
+    coalesce(var.codeartifact_read.region, one(data.aws_region.current[*].region)),
+    var.codeartifact_read.domain_owner,
+  )
+
   lambda_invoke_function_arns = var.lambda_image_deploy == null ? [] : (
     var.lambda_image_deploy.invoke_function_arns == null ? var.lambda_image_deploy.function_arns : var.lambda_image_deploy.invoke_function_arns
   )
@@ -134,6 +156,29 @@ locals {
         },
       ],
     )
+    codeartifact_read = var.codeartifact_read == null ? [] : [
+      {
+        sid            = "CodeArtifactToken"
+        actions        = tolist(["codeartifact:GetAuthorizationToken"])
+        resources      = tolist(["${local.codeartifact_arn_prefix}:domain/${var.codeartifact_read.domain}"])
+        condition_json = null
+      },
+      {
+        sid     = "CodeArtifactRead"
+        actions = tolist(local.codeartifact_read_actions)
+        resources = tolist(concat(
+          [for r in var.codeartifact_read.repositories : "${local.codeartifact_arn_prefix}:repository/${var.codeartifact_read.domain}/${r}"],
+          [for r in var.codeartifact_read.repositories : "${local.codeartifact_arn_prefix}:package/${var.codeartifact_read.domain}/${r}/*"],
+        ))
+        condition_json = null
+      },
+      {
+        sid            = "CodeArtifactBearerToken"
+        actions        = tolist(["sts:GetServiceBearerToken"])
+        resources      = tolist(["*"])
+        condition_json = jsonencode({ StringEquals = { "sts:AWSServiceName" = "codeartifact.amazonaws.com" } })
+      },
+    ]
     spa_deploy = concat(
       var.spa_deploy == null ? [] : [
         {
@@ -154,12 +199,15 @@ locals {
 
   preset_policy_statements = {
     for preset, inputs in local.preset_statement_inputs : preset => [
-      for s in inputs : {
-        Sid      = s.sid
-        Effect   = "Allow"
-        Action   = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions))
-        Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources))
-      }
+      for s in inputs : merge(
+        {
+          Sid      = s.sid
+          Effect   = "Allow"
+          Action   = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions))
+          Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources))
+        },
+        try(s.condition_json, null) == null ? {} : { Condition = jsondecode(s.condition_json) },
+      )
     ] if length(inputs) > 0
   }
 

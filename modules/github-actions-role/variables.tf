@@ -280,6 +280,49 @@ variable "spa_deploy" {
   }
 }
 
+variable "codeartifact_read" {
+  description = "Preset for reading packages from the shared CodeArtifact domain, for CI and deploy jobs that run pip, uv or npm against it. Adds codeartifact:GetAuthorizationToken on the domain (sid CodeArtifactToken), the ten package read actions of the codeartifact module's reader_repository_actions on each repository and its package/<domain>/<repository>/* ARN (sid CodeArtifactRead), and sts:GetServiceBearerToken on * for the codeartifact.amazonaws.com service only (sid CodeArtifactBearerToken). domain_owner, domain and repositories default to the WebbPulse-Artifacts domain; region null means the provider's region. The statements go in a managed policy named <role_name>-codeartifact-read attached to the role, not in the inline policy. Null, the default, adds nothing; {} grants the shared domain."
+  type = object({
+    domain_owner = optional(string, "432410731887")
+    domain       = optional(string, "webbpulse")
+    region       = optional(string)
+    repositories = optional(list(string), ["npm", "npm-store", "pypi-store", "python", "shared"])
+  })
+  default = null
+
+  validation {
+    condition     = var.codeartifact_read == null || can(regex("^[0-9]{12}$", try(var.codeartifact_read.domain_owner, "")))
+    error_message = "codeartifact_read.domain_owner must be a 12 digit AWS account ID."
+  }
+
+  validation {
+    condition     = var.codeartifact_read == null || can(regex("^[a-z][a-z0-9-]{0,48}[a-z0-9]$", try(var.codeartifact_read.domain, "")))
+    error_message = "codeartifact_read.domain must be 2 to 50 characters, start with a lowercase letter, end with a lowercase letter or digit, and hold only lowercase letters, digits and hyphens."
+  }
+
+  validation {
+    condition     = var.codeartifact_read == null || try(var.codeartifact_read.region, null) == null || can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]+$", try(var.codeartifact_read.region, "")))
+    error_message = "codeartifact_read.region must be an AWS region such as us-west-2, or null for the provider's region."
+  }
+
+  validation {
+    condition     = var.codeartifact_read == null || length(try(var.codeartifact_read.repositories, [])) > 0
+    error_message = "codeartifact_read.repositories needs at least one repository."
+  }
+
+  validation {
+    condition = var.codeartifact_read == null || alltrue([
+      for r in try(var.codeartifact_read.repositories, []) : can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$", r))
+    ])
+    error_message = "Every codeartifact_read.repositories entry must be a repository name of 2 to 100 letters, digits and . _ - starting with a letter or digit, not an ARN."
+  }
+
+  validation {
+    condition     = var.codeartifact_read == null || length(distinct(try(var.codeartifact_read.repositories, []))) == length(try(var.codeartifact_read.repositories, []))
+    error_message = "codeartifact_read.repositories contains a duplicate entry."
+  }
+}
+
 variable "managed_statements" {
   description = "Statements for a customer-managed policy named <role_name>-managed-statements, attached to the role, in the same shape as policy_statements. Use it for statements that would push the inline policy past IAM's 10240-character inline limit; the managed policy has its own 6144-character limit. An empty list, the default, creates no such policy."
   type = list(object({
