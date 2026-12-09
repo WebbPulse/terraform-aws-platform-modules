@@ -156,6 +156,11 @@ variable "workers" {
       timeout                        seconds, 1 to 900, 60 when unset
       ephemeral_storage_size         /tmp in MB, 512 to 10240, 512 when unset
       environment_variables          merged over the top-level environment_variables
+      inherit_api_environment        true by default, merging the top-level environment_variables
+                                     under the worker's own; false gives the worker only its own
+                                     environment_variables plus what the module injects, which is
+                                     AWS_LAMBDA_EXEC_WRAPPER, AWS_LWA_PORT and
+                                     AWS_LWA_READINESS_CHECK_PATH when web_adapter is true
       reserved_concurrent_executions unset by default; opt in to cap a stream consumer
       snapstart                      SnapStart on its published versions, false when unset
       description                    shown on the function
@@ -174,6 +179,7 @@ variable "workers" {
     timeout                        = optional(number, 60)
     ephemeral_storage_size         = optional(number, 512)
     environment_variables          = optional(map(string), {})
+    inherit_api_environment        = optional(bool, true)
     reserved_concurrent_executions = optional(number)
     snapstart                      = optional(bool, false)
     description                    = optional(string)

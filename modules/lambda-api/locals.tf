@@ -51,7 +51,7 @@ locals {
         memory_size                    = w.memory_size
         timeout                        = w.timeout
         ephemeral_storage_size         = w.ephemeral_storage_size
-        environment_variables          = merge(w.web_adapter ? local.web_adapter_environment : {}, var.environment_variables, w.environment_variables)
+        environment_variables          = merge(w.web_adapter ? local.web_adapter_environment : {}, w.inherit_api_environment ? var.environment_variables : {}, w.environment_variables)
         reserved_concurrent_executions = w.reserved_concurrent_executions
         snapstart                      = w.snapstart
         extra_aliases                  = w.extra_aliases

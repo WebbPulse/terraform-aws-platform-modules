@@ -32,6 +32,12 @@ the functions exist. The module now reads `aws_partition`, `aws_region` and `aws
 Per-worker `sqs_visibility_timeout_seconds` keeps working and is documented as superseded by the
 `lambda-event-source` check.
 
+Each worker takes `inherit_api_environment` (default true, **no plan change**). False leaves the
+top-level `environment_variables` out of that worker, which then carries only its own
+`environment_variables` plus the Web Adapter variables when `web_adapter` is true. The existing
+check that fails the plan when a function's merged environment passes 4096 bytes as JSON now has
+worker tests too.
+
 ## 2.48.0
 
 Targets 2.48.0.

@@ -232,7 +232,7 @@ SnapStart and provisioned concurrency.
 
 `workers` is a map of further functions keyed by a short name. Each one runs the shared zip with its
 own `handler`, `timeout` (up to 900 s), `memory_size`, `ephemeral_storage_size` and
-`environment_variables`, which merge over the top-level ones. Each gets the `live` alias, plus one
+`environment_variables`, which merge over the top-level ones unless `inherit_api_environment` is false, which gives the worker only its own plus the Web Adapter variables when `web_adapter` is true, for a worker that would otherwise cross the 4 KB limit. Each gets the `live` alias, plus one
 alias per entry in `extra_aliases`. Every alias is kept on the same version as `live`: by the deploy
 step under `ci` delivery, and by Terraform under `terraform`. Each worker is pruned like the API
 function. Every worker runs as the one shared `<name>-worker` role.
@@ -545,6 +545,7 @@ workers = map(object({
   timeout                        = optional(number, 60)      # up to 900
   ephemeral_storage_size         = optional(number, 512)
   environment_variables          = optional(map(string), {}) # merged over environment_variables
+  inherit_api_environment        = optional(bool, true)      # false: own variables plus the adapter's only
   reserved_concurrent_executions = optional(number)          # opt-in, for capping a stream consumer
   snapstart                      = optional(bool, false)
   description                    = optional(string)
