@@ -34,7 +34,7 @@ existing consumer's plan stays empty.
 | [`modules/staging-access-gate`](modules/staging-access-gate/) | Cognito sign-in plus CloudFront signed cookies and an HTTP API origin-verify authorizer, gating a staging site to an allow-list of emails. |
 | [`modules/spa-frontend`](modules/spa-frontend/) | Private S3 bucket behind a CloudFront distribution with OAC, optional alias records, and an optional `access_gate` object that wires in the staging access gate's origins and behaviors. |
 | [`modules/http-api`](modules/http-api/) | API Gateway HTTP API in front of a Lambda: routes, access logging, default stage, optional custom domain, and the gate's authorizer plus execute-api shutoff when asked. |
-| [`modules/github-actions-role`](modules/github-actions-role/) | GitHub Actions OIDC provider and deploy role with a statement-list inline policy rendered byte-identically to the hand-written originals. |
+| [`modules/github-actions-role`](modules/github-actions-role/) | GitHub Actions OIDC provider and deploy role with a statement-list inline policy rendered byte-identically to the hand-written originals, and presets in attached managed policies. |
 | [`modules/staging-dns`](modules/staging-dns/) | A `staging.<domain>` hosted zone plus its NS delegation in the parent zone through an `aws.parent` provider alias. |
 | [`modules/app-baseline`](modules/app-baseline/) | Per-application account baseline: a resource group, a Cost Explorer anomaly monitor and subscription, and a map of monthly budgets with email notifications. |
 | [`modules/lambda-artifacts-bucket`](modules/lambda-artifacts-bucket/) | Versioned private S3 bucket for CI-built Lambda zips with noncurrent-version expiry, optional SSE, and an optional placeholder object. |

@@ -177,7 +177,7 @@ variable "policy_statements" {
 }
 
 variable "lambda_image_deploy" {
-  description = "Preset for deploying container image Lambda functions. function_arns get lambda:UpdateFunctionCode, PublishVersion, GetFunction, GetFunctionConfiguration and GetFunctionCodeSigningConfig (sid LambdaImageDeploy). invoke_function_arns get lambda:InvokeFunction for a post deploy smoke invoke (sid LambdaSmokeInvoke); null reuses function_arns and an empty list grants no invoke. The statements join policy_statements in the same inline policy. Null, the default, adds nothing."
+  description = "Preset for deploying container image Lambda functions. function_arns get lambda:UpdateFunctionCode, PublishVersion, GetFunction, GetFunctionConfiguration and GetFunctionCodeSigningConfig (sid LambdaImageDeploy). invoke_function_arns get lambda:InvokeFunction for a post deploy smoke invoke (sid LambdaSmokeInvoke); null reuses function_arns and an empty list grants no invoke. The statements go in a managed policy named <role_name>-lambda-image-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
     function_arns        = list(string)
     invoke_function_arns = optional(list(string))
@@ -199,7 +199,7 @@ variable "lambda_image_deploy" {
 }
 
 variable "lambda_zip_deploy" {
-  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement joins policy_statements in the same inline policy. Null, the default, adds nothing."
+  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement goes in a managed policy named <role_name>-lambda-zip-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
     function_arns = list(string)
   })
@@ -225,7 +225,7 @@ variable "lambda_zip_deploy" {
 }
 
 variable "ecr_push" {
-  description = "Preset for pushing images to ECR. Adds ecr:GetAuthorizationToken on * (sid EcrAuth), the layer upload, PutImage and read actions on repository_arns (sid EcrPush), and the four pull actions on pull_repository_arns, for example a shared base image in another account (sid EcrPull). ecr:SetRepositoryPolicy is deliberately left out; grant it through policy_statements if a workflow really sets a repository policy. Null, the default, adds nothing."
+  description = "Preset for pushing images to ECR. Adds ecr:GetAuthorizationToken on * (sid EcrAuth), the layer upload, PutImage and read actions on repository_arns (sid EcrPush), and the four pull actions on pull_repository_arns, for example a shared base image in another account (sid EcrPull). The statements go in a managed policy named <role_name>-ecr-push attached to the role, not in the inline policy. ecr:SetRepositoryPolicy is deliberately left out; grant it through policy_statements if a workflow really sets a repository policy. Null, the default, adds nothing."
   type = object({
     repository_arns      = list(string)
     pull_repository_arns = optional(list(string), [])
@@ -247,7 +247,7 @@ variable "ecr_push" {
 }
 
 variable "spa_deploy" {
-  description = "Preset for syncing a single page app to S3 and invalidating its CloudFront cache. bucket_arns get s3:PutObject, GetObject, DeleteObject and ListBucket on the bucket and every object in it (sid SpaSync); distribution_arns get cloudfront:CreateInvalidation and GetInvalidation (sid SpaInvalidate), and an empty list grants no invalidation. Null, the default, adds nothing."
+  description = "Preset for syncing a single page app to S3 and invalidating its CloudFront cache. bucket_arns get s3:PutObject, GetObject, DeleteObject and ListBucket on the bucket and every object in it (sid SpaSync); distribution_arns get cloudfront:CreateInvalidation and GetInvalidation (sid SpaInvalidate), and an empty list grants no invalidation. The statements go in a managed policy named <role_name>-spa-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
     bucket_arns       = list(string)
     distribution_arns = optional(list(string), [])
@@ -271,5 +271,60 @@ variable "spa_deploy" {
       for arn in try(var.spa_deploy.distribution_arns, []) : can(regex("^arn:aws[a-z-]*:cloudfront::[0-9]{12}:distribution/[A-Z0-9]+$", arn))
     ])
     error_message = "Every spa_deploy distribution_arns entry must be a CloudFront distribution ARN of the form arn:aws:cloudfront::<account>:distribution/<id>."
+  }
+}
+
+variable "managed_statements" {
+  description = "Statements for a customer-managed policy named <role_name>-managed-statements, attached to the role, in the same shape as policy_statements. Use it for statements that would push the inline policy past IAM's 10240-character inline limit; the managed policy has its own 6144-character limit. An empty list, the default, creates no such policy."
+  type = list(object({
+    sid           = optional(string)
+    effect        = optional(string, "Allow")
+    actions       = optional(list(string))
+    not_actions   = optional(list(string))
+    resources     = optional(list(string))
+    not_resources = optional(list(string))
+    condition     = optional(map(map(list(string))))
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for s in var.managed_statements : contains(["Allow", "Deny"], s.effect)])
+    error_message = "Every managed_statements effect must be Allow or Deny."
+  }
+
+  validation {
+    condition     = alltrue([for s in var.managed_statements : length(coalesce(s.actions, [])) > 0 != (length(coalesce(s.not_actions, [])) > 0)])
+    error_message = "Every managed_statements entry needs exactly one of actions or not_actions, with at least one entry."
+  }
+
+  validation {
+    condition     = alltrue([for s in var.managed_statements : length(coalesce(s.resources, [])) > 0 != (length(coalesce(s.not_resources, [])) > 0)])
+    error_message = "Every managed_statements entry needs exactly one of resources or not_resources, with at least one entry."
+  }
+
+  validation {
+    condition     = alltrue([for s in var.managed_statements : s.condition == null || alltrue([for op, kv in coalesce(s.condition, {}) : length(kv) > 0 && alltrue([for k, v in kv : length(v) > 0])])])
+    error_message = "Every managed_statements condition operator needs at least one key, and every key at least one value."
+  }
+
+  validation {
+    condition     = length(distinct(compact([for s in var.managed_statements : s.sid == null ? "" : s.sid]))) == length(compact([for s in var.managed_statements : s.sid == null ? "" : s.sid]))
+    error_message = "managed_statements sids must be unique within the policy."
+  }
+}
+
+variable "additional_policy_arns" {
+  description = "ARNs of managed policies the consumer owns, AWS managed or customer managed, to attach to the role. Attachments are indexed by position, so reordering the list replaces attachments; append new ARNs at the end."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.additional_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", arn))])
+    error_message = "Every additional_policy_arns entry must be an IAM policy ARN of the form arn:aws:iam::<account>:policy/<name> or arn:aws:iam::aws:policy/<name>."
+  }
+
+  validation {
+    condition     = length(distinct(var.additional_policy_arns)) == length(var.additional_policy_arns)
+    error_message = "additional_policy_arns must not repeat an ARN."
   }
 }

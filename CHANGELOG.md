@@ -7,6 +7,38 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.52.0
+
+Targets 2.52.0.
+
+### `github-actions-role`: presets move into attached managed policies
+
+**Plan change, permissions unchanged.** Every enabled preset now renders into its own
+customer-managed policy, `<role_name>-lambda-image-deploy`, `-lambda-zip-deploy`, `-ecr-push` or
+`-spa-deploy`, attached to the role, instead of joining `policy_statements` in the inline policy
+(PLAT-293). The preset statements keep their sids, actions and resources, so the role's effective
+permissions do not change. Expect a plan that only moves statements: per enabled preset one
+`aws_iam_policy` and one `aws_iam_role_policy_attachment` to add, and an in place update of
+`deploy-permissions` that drops the preset statements. A role with presets and no
+`policy_statements` instead destroys its inline policy. The inline policy depends on the
+attachments, so on apply the managed grants land before the inline policy shrinks.
+
+This keeps the inline policy under IAM's 10240-character limit, which the Standupless staging deploy
+role exceeded at 10,656 characters with `lambda_zip_deploy` and its CodeArtifact statements.
+
+New inputs, both defaulting to empty, so a consumer with no presets plans no change:
+
+- `managed_statements`, the `policy_statements` shape, renders into `<role_name>-managed-statements`
+  attached to the role. Use it for large statement sets.
+- `additional_policy_arns`, `list(string)`, attaches consumer-owned or AWS managed policies. They
+  attach by position, so append new ARNs at the end.
+
+New output `managed_policy_arns`, keyed by preset name or `managed_statements`. The plan now fails
+on an inline policy over 10240 characters or a managed policy over 6144, rather than mid-apply, and
+a check warns when the module would attach more than IAM's default 10 policies to the role. A
+`policy_statements` sid that matches a preset sid is no longer rejected, since the two now live in
+different policy documents.
+
 ## 2.51.0
 
 Targets 2.51.0.

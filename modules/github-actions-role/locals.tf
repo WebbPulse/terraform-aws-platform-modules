@@ -4,23 +4,32 @@ locals {
 
   trust_subjects = jsondecode(length(var.subjects) == 1 ? jsonencode(var.subjects[0]) : jsonencode(var.subjects))
 
-  policy_statements = [
-    for s in var.policy_statements : merge(
-      { Effect = s.effect },
-      s.actions == null ? {} : { Action = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions)) },
-      s.not_actions == null ? {} : { NotAction = jsondecode(length(s.not_actions) == 1 ? jsonencode(s.not_actions[0]) : jsonencode(s.not_actions)) },
-      s.resources == null ? {} : { Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources)) },
-      s.not_resources == null ? {} : { NotResource = jsondecode(length(s.not_resources) == 1 ? jsonencode(s.not_resources[0]) : jsonencode(s.not_resources)) },
-      s.sid == null ? {} : { Sid = s.sid },
-      s.condition == null ? {} : {
-        Condition = {
-          for op, kv in s.condition : op => {
-            for k, v in kv : k => jsondecode(length(v) == 1 ? jsonencode(v[0]) : jsonencode(v))
+  statement_lists = {
+    inline  = var.policy_statements
+    managed = var.managed_statements
+  }
+
+  rendered_statements = {
+    for list_name, statements in local.statement_lists : list_name => [
+      for s in statements : merge(
+        { Effect = s.effect },
+        s.actions == null ? {} : { Action = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions)) },
+        s.not_actions == null ? {} : { NotAction = jsondecode(length(s.not_actions) == 1 ? jsonencode(s.not_actions[0]) : jsonencode(s.not_actions)) },
+        s.resources == null ? {} : { Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources)) },
+        s.not_resources == null ? {} : { NotResource = jsondecode(length(s.not_resources) == 1 ? jsonencode(s.not_resources[0]) : jsonencode(s.not_resources)) },
+        s.sid == null ? {} : { Sid = s.sid },
+        s.condition == null ? {} : {
+          Condition = {
+            for op, kv in s.condition : op => {
+              for k, v in kv : k => jsondecode(length(v) == 1 ? jsonencode(v[0]) : jsonencode(v))
+            }
           }
-        }
-      },
-    )
-  ]
+        },
+      )
+    ]
+  }
+
+  policy_statements = local.rendered_statements.inline
 
   lambda_deploy_actions = [
     "lambda:UpdateFunctionCode",
@@ -69,78 +78,102 @@ locals {
     var.lambda_image_deploy.invoke_function_arns == null ? var.lambda_image_deploy.function_arns : var.lambda_image_deploy.invoke_function_arns
   )
 
-  preset_statement_inputs = concat(
-    var.lambda_image_deploy == null ? [] : [
-      {
-        sid       = "LambdaImageDeploy"
-        actions   = tolist(local.lambda_deploy_actions)
-        resources = tolist(var.lambda_image_deploy.function_arns)
-      },
-    ],
-    length(local.lambda_invoke_function_arns) == 0 ? [] : [
-      {
-        sid       = "LambdaSmokeInvoke"
-        actions   = tolist(["lambda:InvokeFunction"])
-        resources = tolist(local.lambda_invoke_function_arns)
-      },
-    ],
-    var.lambda_zip_deploy == null ? [] : [
+  preset_statement_inputs = {
+    lambda_image_deploy = concat(
+      var.lambda_image_deploy == null ? [] : [
+        {
+          sid       = "LambdaImageDeploy"
+          actions   = tolist(local.lambda_deploy_actions)
+          resources = tolist(var.lambda_image_deploy.function_arns)
+        },
+      ],
+      length(local.lambda_invoke_function_arns) == 0 ? [] : [
+        {
+          sid       = "LambdaSmokeInvoke"
+          actions   = tolist(["lambda:InvokeFunction"])
+          resources = tolist(local.lambda_invoke_function_arns)
+        },
+      ],
+    )
+    lambda_zip_deploy = var.lambda_zip_deploy == null ? [] : [
       {
         sid       = "LambdaZipDeploy"
         actions   = tolist(local.lambda_zip_deploy_actions)
         resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : [arn, "${arn}:*"]]))
       },
-    ],
-    var.ecr_push == null ? [] : [
-      {
-        sid       = "EcrAuth"
-        actions   = tolist(["ecr:GetAuthorizationToken"])
-        resources = tolist(["*"])
-      },
-      {
-        sid       = "EcrPush"
-        actions   = tolist(local.ecr_push_actions)
-        resources = tolist(var.ecr_push.repository_arns)
-      },
-    ],
-    var.ecr_push == null ? [] : length(var.ecr_push.pull_repository_arns) == 0 ? [] : [
-      {
-        sid       = "EcrPull"
-        actions   = tolist(local.ecr_pull_actions)
-        resources = tolist(var.ecr_push.pull_repository_arns)
-      },
-    ],
-    var.spa_deploy == null ? [] : [
-      {
-        sid       = "SpaSync"
-        actions   = tolist(local.spa_sync_actions)
-        resources = tolist(flatten([for arn in var.spa_deploy.bucket_arns : [arn, "${arn}/*"]]))
-      },
-    ],
-    var.spa_deploy == null ? [] : length(var.spa_deploy.distribution_arns) == 0 ? [] : [
-      {
-        sid       = "SpaInvalidate"
-        actions   = tolist(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"])
-        resources = tolist(var.spa_deploy.distribution_arns)
-      },
-    ],
+    ]
+    ecr_push = concat(
+      var.ecr_push == null ? [] : [
+        {
+          sid       = "EcrAuth"
+          actions   = tolist(["ecr:GetAuthorizationToken"])
+          resources = tolist(["*"])
+        },
+        {
+          sid       = "EcrPush"
+          actions   = tolist(local.ecr_push_actions)
+          resources = tolist(var.ecr_push.repository_arns)
+        },
+      ],
+      var.ecr_push == null ? [] : length(var.ecr_push.pull_repository_arns) == 0 ? [] : [
+        {
+          sid       = "EcrPull"
+          actions   = tolist(local.ecr_pull_actions)
+          resources = tolist(var.ecr_push.pull_repository_arns)
+        },
+      ],
+    )
+    spa_deploy = concat(
+      var.spa_deploy == null ? [] : [
+        {
+          sid       = "SpaSync"
+          actions   = tolist(local.spa_sync_actions)
+          resources = tolist(flatten([for arn in var.spa_deploy.bucket_arns : [arn, "${arn}/*"]]))
+        },
+      ],
+      var.spa_deploy == null ? [] : length(var.spa_deploy.distribution_arns) == 0 ? [] : [
+        {
+          sid       = "SpaInvalidate"
+          actions   = tolist(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"])
+          resources = tolist(var.spa_deploy.distribution_arns)
+        },
+      ],
+    )
+  }
+
+  preset_policy_statements = {
+    for preset, inputs in local.preset_statement_inputs : preset => [
+      for s in inputs : {
+        Sid      = s.sid
+        Effect   = "Allow"
+        Action   = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions))
+        Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources))
+      }
+    ] if length(inputs) > 0
+  }
+
+  managed_policy_statements = merge(
+    local.preset_policy_statements,
+    length(var.managed_statements) == 0 ? {} : { managed_statements = local.rendered_statements.managed },
   )
 
-  preset_statements = [
-    for s in local.preset_statement_inputs : {
-      Sid      = s.sid
-      Effect   = "Allow"
-      Action   = jsondecode(length(s.actions) == 1 ? jsonencode(s.actions[0]) : jsonencode(s.actions))
-      Resource = jsondecode(length(s.resources) == 1 ? jsonencode(s.resources[0]) : jsonencode(s.resources))
-    }
-  ]
+  managed_policy_documents = {
+    for key, statements in local.managed_policy_statements : key => jsonencode({
+      Version   = "2012-10-17"
+      Statement = statements
+    })
+  }
 
-  all_policy_statements = concat(local.policy_statements, local.preset_statements)
+  inline_policy_document = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.policy_statements
+  })
 
-  all_statement_sids = concat(
-    compact([for s in var.policy_statements : s.sid == null ? "" : s.sid]),
-    [for s in local.preset_statement_inputs : s.sid],
-  )
+  inline_policy_size_limit  = 10240
+  managed_policy_size_limit = 6144
+  attached_policy_limit     = 10
+
+  attached_policy_count = length(local.managed_policy_documents) + length(var.additional_policy_arns)
 
   tags = length(var.tags) > 0 ? var.tags : null
 }

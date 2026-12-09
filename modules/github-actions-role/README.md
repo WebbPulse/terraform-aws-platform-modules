@@ -1,8 +1,9 @@
 # terraform-aws-github-actions-role
 
 The IAM role a repository's GitHub Actions workflows assume to deploy, trusted through GitHub's
-OIDC provider so no long-lived AWS keys live in GitHub. One inline policy carries the deploy
-permissions, and the module can create the account-level OIDC provider or trust one that exists.
+OIDC provider so no long-lived AWS keys live in GitHub. One inline policy carries the hand written
+deploy statements, each enabled preset gets its own attached managed policy, and the module can
+create the account-level OIDC provider or trust one that exists.
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role`.
 
@@ -43,6 +44,8 @@ module "github_actions_role" {
 | `oidc_thumbprints` | Thumbprints on the created provider; informational since 2023 | the two GitHub thumbprints |
 | `inline_policy_name` | Name of the single inline policy carrying `policy_statements` | `"deploy-permissions"` |
 | `policy_statements` | Statements of the inline deploy policy; empty creates no inline policy | `[]` |
+| `managed_statements` | Statements in the same shape for an attached `<role_name>-managed-statements` policy; empty creates none | `[]` |
+| `additional_policy_arns` | Consumer-owned or AWS managed policy ARNs to attach, by position | `[]` |
 | `lambda_image_deploy` | Preset: `{ function_arns, invoke_function_arns }` for image deploys and a smoke invoke | `null` |
 | `lambda_zip_deploy` | Preset: `{ function_arns }` for zip deploys that publish a version and move an alias | `null` |
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
@@ -62,7 +65,8 @@ Each `policy_statements` entry is an object:
 }
 ```
 
-The presets append fixed statements after `policy_statements` in the same inline policy:
+Each enabled preset renders its fixed statements into its own customer-managed policy, named
+`<role_name>-<preset>` with hyphens (`<role_name>-lambda-zip-deploy`), attached to the role:
 
 | Preset | Sid | Grants |
 | --- | --- | --- |
@@ -82,6 +86,7 @@ The presets append fixed statements after `policy_statements` in the same inline
 | `role_arn` | Role ARN; set it as `AWS_DEPLOY_ROLE_ARN` on the GitHub environment |
 | `role_name` | Role name, for attachments made outside the module |
 | `oidc_provider_arn` | ARN of the provider the role trusts, created or passed in |
+| `managed_policy_arns` | ARNs of the managed policies the module created, keyed by preset or `managed_statements` |
 
 ## Gotchas
 
@@ -105,9 +110,13 @@ The presets append fixed statements after `policy_statements` in the same inline
   it already trusts.
 - **Adopting a preset rewrites the policy text, not the role.** The preset sids replace the hand
   written ones (`EcrPushDomainImages` becomes `EcrPush`, `SharedBaseImagePull` becomes `EcrPull`), so
-  the adoption plan is one in place update of `deploy-permissions` and nothing else. A
-  `policy_statements` sid that matches a preset sid fails the plan with a precondition naming both,
-  because IAM requires sids to be unique in a policy.
+  the adoption plan adds the preset's managed policy and attachment and shrinks `deploy-permissions`.
+  Since 2.52.0 a preset lives in its own policy document, so a `policy_statements` sid that matches
+  a preset sid is accepted.
+- **Upgrading to 2.52.0 moves preset statements; it does not change permissions.** The plan adds
+  one `aws_iam_policy` and attachment per enabled preset and updates `deploy-permissions` in place
+  to drop the preset statements, or destroys it when `policy_statements` is empty. The inline
+  policy depends on the attachments, so the managed grant is attached before the inline one goes.
 - `ecr_push` deliberately leaves out `ecr:SetRepositoryPolicy`: a deploy role that can rewrite the
   repository policy can grant itself, or anyone, pull and push. Keep it in `policy_statements` only
   if a workflow really sets the policy.
@@ -119,6 +128,9 @@ The presets append fixed statements after `policy_statements` in the same inline
   or build the ARNs from the function names so the policy does not wait on the functions. It
   grants the same Lambda actions as `lambda-api`'s `deploy_policy_json` but not its artifact
   `s3:GetObject`; grant that through `policy_statements`.
-- One inline policy only, subject to the 10240-character inline limit; attach managed policies
-  from outside using `role_name`. The GitHub side (`AWS_DEPLOY_ROLE_ARN`, `id-token: write`) is
-  the consumer's to set.
+- IAM caps the inline policies on a role at 10240 characters together and each managed policy at
+  6144; the plan fails on either rather than the apply. Move large statement sets into
+  `managed_statements` or a policy passed through `additional_policy_arns`. A role takes 10 managed
+  policies by default, and a check warns when the module's presets, `managed_statements` and
+  `additional_policy_arns` together exceed that.
+- The GitHub side (`AWS_DEPLOY_ROLE_ARN`, `id-token: write`) is the consumer's to set.
