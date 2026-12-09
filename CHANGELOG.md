@@ -7,6 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.53.0
+
+Targets 2.53.0.
+
+### `ses-identity`: the configuration set no longer drifts on `delivery_options`
+
+**No plan change once taken; it clears a diff.** With `tls_policy` null the module left
+`delivery_options` out of `aws_sesv2_configuration_set.this`, but SES returns `DeliveryOptions` for
+every configuration set and the provider reads it back as a block with `max_delivery_seconds = 0`,
+so every plan showed `delivery_options { max_delivery_seconds = 0 -> null }` and applying never
+cleared it (PLAT-225). The module now always writes the block, with `tls_policy` inside it and
+`max_delivery_seconds` unset, which matches what the provider reads back. A consumer whose plans
+show that hunk, such as CarModPicker, plans no change to the configuration set after the bump.
+Consumers that set `tls_policy` see no difference.
+
 ## 2.52.0
 
 Targets 2.52.0.
