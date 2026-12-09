@@ -167,6 +167,19 @@ run "a_visibility_timeout_at_six_times_the_consumer_timeout_is_accepted" {
   }
 }
 
+run "the_visibility_timeout_is_output_for_the_consumer_check" {
+  command = plan
+
+  variables {
+    visibility_timeout_seconds = 240
+  }
+
+  assert {
+    condition     = output.visibility_timeout_seconds == 240
+    error_message = "visibility_timeout_seconds must output the queue's own value, so lambda-event-source checks the real timeout instead of a recomputed copy."
+  }
+}
+
 run "a_visibility_timeout_below_six_times_the_consumer_timeout_is_rejected" {
   command = plan
 

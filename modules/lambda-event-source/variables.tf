@@ -67,6 +67,10 @@ variable "event_sources" {
 
     Every source:
       source_arn                          required: queue ARN, DynamoDB stream ARN or Kinesis stream ARN
+      function_name                       the function this mapping invokes, overriding the call's
+                                          function_name; null falls back to it
+      function_qualifier                  alias or version appended as name:qualifier, overriding the
+                                          call's function_qualifier; null falls back to it
       enabled                             whether the mapping polls, true by default
       batch_size                          records per invocation, 1 to 10000; 10 for SQS and 100 for
                                           streams when unset
@@ -105,10 +109,16 @@ variable "event_sources" {
     maximum_concurrency does not exist on a stream mapping. A stream consumer's concurrency is
     shards times parallelization_factor, so it is capped with the target's reserved concurrency (the
     lambda-api module's opt-in input for its worker) plus a deliberate parallelization_factor.
+
+    function_name and function_qualifier let one call wire a worker that dispatches by alias, one
+    alias per source. Every mapping still grants role_name and is checked against
+    function_timeout_seconds, so every target must be that one function or its aliases.
   EOT
 
   type = map(object({
     source_arn                         = string
+    function_name                      = optional(string)
+    function_qualifier                 = optional(string)
     enabled                            = optional(bool, true)
     batch_size                         = optional(number)
     maximum_batching_window_in_seconds = optional(number)
@@ -139,6 +149,32 @@ variable "event_sources" {
       for key in keys(var.event_sources) : can(regex("^[A-Za-z0-9_+=,.@-]{1,100}$", key))
     ])
     error_message = "event_sources keys become inline policy names, so each must be 1 to 100 characters of letters, digits and _+=,.@-."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.event_sources :
+      source.function_name != ""
+    ])
+    error_message = "event_sources function_name must not be empty. Leave it null to invoke the call's function_name."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.event_sources :
+      source.function_qualifier == null || can(regex("^(\\$LATEST|[A-Za-z0-9_-]{1,128})$", coalesce(source.function_qualifier, "-")))
+    ])
+    error_message = "event_sources function_qualifier must be an alias name, a version number or $LATEST: up to 128 letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.event_sources :
+      (source.function_name == null && source.function_qualifier == null) ||
+      (source.function_qualifier == null ? var.function_qualifier : source.function_qualifier) == null ||
+      !can(regex(":function:[^:]+:[^:]+$", coalesce(source.function_name, var.function_name, "-")))
+    ])
+    error_message = "An event_sources entry's function_name, or the call's function_name it falls back to, is already a qualified ARN, so function_qualifier, its own or the call's, would qualify it twice. Set one or the other."
   }
 
   validation {

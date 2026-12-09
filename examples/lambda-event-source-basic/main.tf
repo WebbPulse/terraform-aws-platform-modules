@@ -25,13 +25,17 @@ module "jobs_queue" {
 module "worker_event_sources" {
   source = "../../modules/lambda-event-source"
 
-  function_name = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
-  role_name     = "example-staging-worker"
+  function_name            = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker"
+  function_qualifier       = "live"
+  role_name                = "example-staging-worker"
+  function_timeout_seconds = 30
 
   event_sources = {
     jobs = {
-      source_arn          = module.jobs_queue.queue_arn
-      maximum_concurrency = 5
+      source_arn                       = module.jobs_queue.queue_arn
+      function_qualifier               = "jobs"
+      maximum_concurrency              = 5
+      queue_visibility_timeout_seconds = module.jobs_queue.visibility_timeout_seconds
     }
     users = {
       source_arn                 = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"

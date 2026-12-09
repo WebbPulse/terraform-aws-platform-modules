@@ -1,6 +1,18 @@
 locals {
   function_target = var.function_qualifier == null ? var.function_name : "${var.function_name}:${var.function_qualifier}"
 
+  function_qualifiers = {
+    for key, source in var.event_sources : key => source.function_qualifier == null ? var.function_qualifier : source.function_qualifier
+  }
+
+  function_targets = {
+    for key, source in var.event_sources : key => (
+      local.function_qualifiers[key] == null
+      ? coalesce(source.function_name, var.function_name)
+      : "${coalesce(source.function_name, var.function_name)}:${local.function_qualifiers[key]}"
+    )
+  }
+
   source_types = {
     for key, source in var.event_sources : key => split(":", source.source_arn)[2]
   }

@@ -37,6 +37,53 @@ module "worker_event_sources" {
 }
 ```
 
+## One alias per source
+
+A worker that dispatches by alias, one alias per source, is still one call. Give the worker's
+unqualified ARN as `function_name` and each entry its own `function_qualifier`; an entry may instead
+set its own `function_name`, such as a full alias ARN. Either field left null falls back to the
+call's value, so an entry with neither invokes exactly what it did before these fields existed.
+
+```hcl
+module "worker_event_sources" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-event-source"
+  version = "~> 2.61"
+
+  function_name            = module.api_lambda.workers["worker"].function_arn
+  role_name                = module.api_lambda.worker_role_name
+  function_timeout_seconds = local.worker_timeout
+
+  event_sources = {
+    for alias, queue in module.queues : alias => {
+      source_arn                       = queue.queue_arn
+      function_qualifier               = alias
+      queue_visibility_timeout_seconds = queue.visibility_timeout_seconds
+    }
+  }
+}
+```
+
+Every mapping still grants `role_name` and is checked against `function_timeout_seconds`, so every
+target has to be that one function or one of its aliases. The plan fails on an empty per-source
+`function_name`, a malformed `function_qualifier`, and a qualifier, the entry's own or the call's,
+on a `function_name` that is already a qualified ARN.
+
+Collapsing a `for_each` of single-source calls into one call keeps every mapping and policy, because
+the inner keys do not change. Move each resource across module instances, two `moved` blocks per
+source:
+
+```hcl
+moved {
+  from = module.worker_event_source["jobs"].aws_lambda_event_source_mapping.this["jobs"]
+  to   = module.worker_event_source[0].aws_lambda_event_source_mapping.this["jobs"]
+}
+
+moved {
+  from = module.worker_event_source["jobs"].aws_iam_role_policy.this["jobs"]
+  to   = module.worker_event_source[0].aws_iam_role_policy.this["jobs"]
+}
+```
+
 ## Capping concurrency
 
 On an SQS source, `maximum_concurrency` is the recommended cap. It sets the mapping's
@@ -68,6 +115,8 @@ the worker's reserved concurrency, which the `lambda-api` module takes as an opt
 | Field | Applies to | Description | Default |
 | --- | --- | --- | --- |
 | `source_arn` | all | SQS queue ARN, DynamoDB stream ARN or Kinesis stream ARN. The type follows from it. | required |
+| `function_name` | all | The function this mapping invokes, overriding the call's `function_name`. | the call's |
+| `function_qualifier` | all | Alias or version appended as `name:qualifier`, overriding the call's `function_qualifier`. | the call's |
 | `enabled` | all | Whether the mapping polls. | `true` |
 | `batch_size` | all | Records per invocation, 1 to 10000. | `10` for SQS, `100` for streams |
 | `maximum_batching_window_in_seconds` | all | Wait to fill a batch, 0 to 300. Required at 1 or more for an SQS `batch_size` above 10. | service default, 0 |
@@ -90,7 +139,8 @@ the worker's reserved concurrency, which the `lambda-api` module takes as an opt
 
 | Name | Description |
 | --- | --- |
-| `function_target` | The target string every mapping was given. |
+| `function_target` | The call-level target string. |
+| `function_targets` | Key to the target string each mapping was given, per-source overrides applied. |
 | `event_source_mapping_uuids` | Key to mapping UUID, the handle for pausing a source without destroying it. |
 | `event_source_mapping_arns` | Key to mapping ARN. |
 | `event_source_mapping_function_arns` | Key to the function or alias ARN Lambda resolved. |

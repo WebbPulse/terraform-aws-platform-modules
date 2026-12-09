@@ -18,6 +18,11 @@ output "queue_id" {
   value       = aws_sqs_queue.this.id
 }
 
+output "visibility_timeout_seconds" {
+  description = "Visibility timeout of the queue in seconds, as the queue was given it. Pass this to lambda-event-source as an event_sources entry's queue_visibility_timeout_seconds rather than recomputing it, so the visibility check reads the queue's real value."
+  value       = aws_sqs_queue.this.visibility_timeout_seconds
+}
+
 output "dead_letter_queue_arn" {
   description = "ARN of the dead letter queue. An alarm on its ApproximateNumberOfMessagesVisible is what tells you the consumer is parking messages."
   value       = aws_sqs_queue.dead_letter.arn

@@ -7,6 +7,32 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.54.0
+
+Targets 2.54.0.
+
+### `lambda-event-source`: per-source targets
+
+**No plan change.** Each `event_sources` entry takes optional `function_name` and
+`function_qualifier` (PLAT-221). Each overrides the call's value of the same name, and null falls
+back to it, so an entry that sets neither invokes exactly what it did before. A worker that
+dispatches by alias, one alias per source, is now one call: pass the worker's unqualified ARN as
+`function_name` and give each entry its alias as `function_qualifier`. The plan fails on an empty
+per-source `function_name`, a malformed `function_qualifier`, and a qualifier, the entry's own or
+the call's, on a `function_name` that is already a qualified ARN. New output `function_targets`,
+key to the target each mapping was given; `function_target` stays the call-level value.
+
+Map keys still name the mappings and their policies, so collapsing a `for_each` of single-source
+calls into one call is two `moved` blocks per source, from
+`module.x["<key>"].aws_lambda_event_source_mapping.this["<key>"]` to
+`module.x[0].aws_lambda_event_source_mapping.this["<key>"]` and the same for
+`aws_iam_role_policy.this`, with no replacement as long as each target string is unchanged.
+
+### `sqs-queue`: `visibility_timeout_seconds` output
+
+**No plan change.** New output `visibility_timeout_seconds`, the queue's own visibility timeout.
+Pass it to `lambda-event-source` as `queue_visibility_timeout_seconds` instead of recomputing the
+expression, so the visibility check reads the queue's real value.
 ## 2.53.0
 
 Targets 2.53.0.
