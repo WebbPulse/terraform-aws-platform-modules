@@ -40,6 +40,10 @@ top-level `environment_variables` out of that worker, which then carries only it
 check that fails the plan when a function's merged environment passes 4096 bytes as JSON now has
 worker tests too.
 
+The `lambda-api` README now documents seeding the artifact: the bootstrap object must exist before
+the first apply, and a publish step can copy the build to `lambda/<artifact-name>/bootstrap.zip`
+when that key is missing.
+
 ## 2.48.0
 
 Targets 2.48.0.
