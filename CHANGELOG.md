@@ -7,9 +7,9 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## 2.56.0
+## 2.53.0
 
-Targets 2.56.0.
+Targets 2.53.0.
 
 ### `ses-identity`: the configuration set no longer drifts on `delivery_options`
 
