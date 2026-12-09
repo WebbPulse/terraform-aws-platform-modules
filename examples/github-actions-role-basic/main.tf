@@ -1,17 +1,11 @@
 module "github_actions_role" {
-  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "~> 1.4"
+  source = "../../modules/github-actions-role"
 
   role_name = "example-production-github-actions-deploy"
   subjects  = ["repo:WebbPulse/example:environment:production"]
 
-  policy_statements = [
-    {
-      sid       = "LambdaArtifacts"
-      actions   = ["s3:PutObject", "s3:GetObject"]
-      resources = ["${aws_s3_bucket.lambda_artifacts.arn}/*"]
-    },
-  ]
+  codeartifact_read      = {}
+  lambda_artifact_upload = {}
 
   lambda_image_deploy = {
     function_arns = [aws_lambda_function.api.arn]
@@ -32,16 +26,12 @@ resource "aws_s3_bucket" "frontend" {
   bucket = "example-production-frontend"
 }
 
-resource "aws_s3_bucket" "lambda_artifacts" {
-  bucket = "example-production-lambda-artifacts"
-}
-
 resource "aws_lambda_function" "api" {
   function_name = "example-production-api"
   role          = aws_iam_role.lambda.arn
   handler       = "index.handler"
   runtime       = "nodejs22.x"
-  s3_bucket     = aws_s3_bucket.lambda_artifacts.id
+  s3_bucket     = module.github_actions_role.lambda_artifact_bucket_name
   s3_key        = "api.zip"
 }
 

@@ -87,7 +87,22 @@ locals {
     "codeartifact:ReadFromRepository",
   ]
 
-  needs_current_region = var.codeartifact_read != null && try(var.codeartifact_read.region, null) == null
+  needs_current_region = anytrue([
+    var.codeartifact_read != null && try(var.codeartifact_read.region, null) == null,
+    var.lambda_artifact_upload != null && try(var.lambda_artifact_upload.region, null) == null,
+  ])
+
+  needs_partition = var.codeartifact_read != null || var.lambda_artifact_upload != null
+
+  needs_caller_account = var.lambda_artifact_upload != null && try(var.lambda_artifact_upload.account_id, null) == null
+
+  lambda_artifact_bucket_name = var.lambda_artifact_upload == null ? null : format(
+    "webbpulse-lambda-artifacts-%s-%s",
+    coalesce(var.lambda_artifact_upload.account_id, one(data.aws_caller_identity.current[*].account_id)),
+    coalesce(var.lambda_artifact_upload.region, one(data.aws_region.current[*].region)),
+  )
+
+  lambda_artifact_bucket_arn = var.lambda_artifact_upload == null ? null : "arn:${one(data.aws_partition.current[*].partition)}:s3:::${local.lambda_artifact_bucket_name}"
 
   codeartifact_arn_prefix = var.codeartifact_read == null ? null : format(
     "arn:%s:codeartifact:%s:%s",
@@ -177,6 +192,20 @@ locals {
         actions        = tolist(["sts:GetServiceBearerToken"])
         resources      = tolist(["*"])
         condition_json = jsonencode({ StringEquals = { "sts:AWSServiceName" = "codeartifact.amazonaws.com" } })
+      },
+    ]
+    lambda_artifact_upload = var.lambda_artifact_upload == null ? [] : [
+      {
+        sid            = "LambdaArtifactList"
+        actions        = tolist(["s3:ListBucket"])
+        resources      = tolist([local.lambda_artifact_bucket_arn])
+        condition_json = null
+      },
+      {
+        sid            = "LambdaArtifactReadWrite"
+        actions        = tolist(["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"])
+        resources      = tolist(["${local.lambda_artifact_bucket_arn}/${var.lambda_artifact_upload.prefix}*"])
+        condition_json = null
       },
     ]
     spa_deploy = concat(

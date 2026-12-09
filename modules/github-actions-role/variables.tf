@@ -323,6 +323,31 @@ variable "codeartifact_read" {
   }
 }
 
+variable "lambda_artifact_upload" {
+  description = "Preset for uploading Lambda zips to the account's artifact bucket, the webbpulse-lambda-artifacts-<account>-<region> bucket WebbPulse-Platform creates and python-lambda-zip.yml uploads to. Adds s3:ListBucket on the bucket (sid LambdaArtifactList) and s3:GetObject, GetObjectVersion and PutObject on <bucket>/<prefix>* (sid LambdaArtifactReadWrite). prefix defaults to lambda/ and must end in /; account_id and region null mean the caller's account and the provider's region. The bucket name is resolved here, once, and returned as the lambda_artifact_bucket_name output. The statements go in a managed policy named <role_name>-lambda-artifact-upload attached to the role, not in the inline policy. Null, the default, adds nothing; {} grants uploads under lambda/."
+  type = object({
+    prefix     = optional(string, "lambda/")
+    account_id = optional(string)
+    region     = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.lambda_artifact_upload == null || can(regex("^[A-Za-z0-9!_.()'-]+(/[A-Za-z0-9!_.()'-]+)*/$", try(var.lambda_artifact_upload.prefix, "")))
+    error_message = "lambda_artifact_upload.prefix must be a key prefix such as lambda/ or lambda/api/: no leading slash, no wildcard, no empty segment, and a trailing slash."
+  }
+
+  validation {
+    condition     = var.lambda_artifact_upload == null || try(var.lambda_artifact_upload.account_id, null) == null || can(regex("^[0-9]{12}$", try(var.lambda_artifact_upload.account_id, "")))
+    error_message = "lambda_artifact_upload.account_id must be a 12 digit AWS account ID, or null for the caller's account."
+  }
+
+  validation {
+    condition     = var.lambda_artifact_upload == null || try(var.lambda_artifact_upload.region, null) == null || can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]+$", try(var.lambda_artifact_upload.region, "")))
+    error_message = "lambda_artifact_upload.region must be an AWS region such as us-west-2, or null for the provider's region."
+  }
+}
+
 variable "managed_statements" {
   description = "Statements for a customer-managed policy named <role_name>-managed-statements, attached to the role, in the same shape as policy_statements. Use it for statements that would push the inline policy past IAM's 10240-character inline limit; the managed policy has its own 6144-character limit. An empty list, the default, creates no such policy."
   type = list(object({

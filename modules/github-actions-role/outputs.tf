@@ -22,3 +22,8 @@ output "preset_policy_attachment_ids" {
   description = "IDs of the role policy attachments for the managed policies this module creates, keyed like managed_policy_arns: by preset name or managed_statements. Only enabled ones appear. Reference it, or add depends_on on it, to order a consumer's own policy changes after the module's grants land, so a deploy running mid-apply is not briefly denied."
   value       = { for key, attachment in aws_iam_role_policy_attachment.this : key => attachment.id }
 }
+
+output "lambda_artifact_bucket_name" {
+  description = "Name of the account's Lambda artifact bucket, webbpulse-lambda-artifacts-<account>-<region>, as lambda_artifact_upload resolved it. Pass it wherever the product names the bucket, such as lambda-api's artifact bucket, instead of rebuilding the convention. Null when lambda_artifact_upload is null."
+  value       = local.lambda_artifact_bucket_name
+}
