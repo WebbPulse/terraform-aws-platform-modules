@@ -17,6 +17,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 run "workers_get_their_own_settings_the_shared_role_and_extra_aliases" {
   command = plan
 
@@ -166,4 +173,95 @@ run "a_worker_timeout_over_900_is_refused" {
   }
 
   expect_failures = [var.workers]
+}
+
+run "a_worker_inherits_the_api_environment_by_default" {
+  command = plan
+
+  variables {
+    environment_variables = { APP_ENV = "test", API_ONLY = "yes" }
+    workers = {
+      events = {
+        handler               = "app.events.handler"
+        environment_variables = { JOB = "events" }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_function.ci_managed["events"].environment[0].variables == tomap({ APP_ENV = "test", API_ONLY = "yes", JOB = "events" })
+    error_message = "With inherit_api_environment unset the worker must merge its own variables over the API's."
+  }
+}
+
+run "a_worker_that_does_not_inherit_gets_only_its_own_and_the_module_variables" {
+  command = plan
+
+  variables {
+    environment_variables = { APP_ENV = "test", API_ONLY = "yes" }
+    workers = {
+      events = {
+        handler                 = "app.events.handler"
+        inherit_api_environment = false
+        environment_variables   = { JOB = "events" }
+      }
+      web = {
+        handler                 = "run.sh"
+        web_adapter             = true
+        inherit_api_environment = false
+        environment_variables   = { JOB = "web" }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_function.ci_managed["events"].environment[0].variables == tomap({ JOB = "events" })
+    error_message = "inherit_api_environment false must leave the API's variables out of the worker."
+  }
+
+  assert {
+    condition     = aws_lambda_function.ci_managed["web"].environment[0].variables["JOB"] == "web" && aws_lambda_function.ci_managed["web"].environment[0].variables["AWS_LAMBDA_EXEC_WRAPPER"] == "/opt/bootstrap" && !contains(keys(aws_lambda_function.ci_managed["web"].environment[0].variables), "API_ONLY")
+    error_message = "inherit_api_environment false must keep the Web Adapter variables the module injects."
+  }
+
+  assert {
+    condition     = aws_lambda_function.ci_managed["api"].environment[0].variables["API_ONLY"] == "yes"
+    error_message = "The API function must keep its own environment."
+  }
+}
+
+run "an_oversized_inherited_worker_environment_fails_the_plan" {
+  command = plan
+
+  variables {
+    environment_variables = { BLOB = format("%03000d", 0) }
+    workers = {
+      events = {
+        handler               = "app.events.handler"
+        environment_variables = { MORE = format("%01500d", 0) }
+      }
+    }
+  }
+
+  expect_failures = [aws_lambda_function.ci_managed]
+}
+
+run "not_inheriting_brings_the_same_worker_under_the_limit" {
+  command = plan
+
+  variables {
+    environment_variables = { BLOB = format("%03000d", 0) }
+    workers = {
+      events = {
+        handler                 = "app.events.handler"
+        inherit_api_environment = false
+        environment_variables   = { MORE = format("%01500d", 0) }
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_function.ci_managed["events"].environment[0].variables == tomap({ MORE = format("%01500d", 0) })
+    error_message = "A worker that does not inherit must plan with only its own environment."
+  }
 }

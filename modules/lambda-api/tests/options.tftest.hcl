@@ -18,6 +18,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 run "snapstart_applies_to_published_versions" {
   command = plan
 

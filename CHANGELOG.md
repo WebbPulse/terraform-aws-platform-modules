@@ -7,6 +7,37 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## Unreleased
+
+### `lambda-event-source`: per-mapping SQS visibility check
+
+**No plan change.** New `function_timeout_seconds` (default null) and, per SQS mapping,
+`queue_visibility_timeout_seconds` (default null) and `minimum_visibility_multiplier` (default 6, at
+least 1). With both timeouts set the plan fails unless the queue's visibility timeout is at least
+the multiplier times the function timeout, and the error names each short queue. One worker fed by
+several queues can lower the multiplier for the one queue that does not need six times its timeout,
+which the per-worker `lambda-api` input cannot express. Both settings are refused on a stream.
+
+### `lambda-api`: `kms_via_services` and name-derived deploy ARNs
+
+`api_role` and `worker_role` take `kms_via_services` (default null). When set, `DecryptWithKeys`
+carries a `kms:ViaService` condition naming `<service>.<region>.amazonaws.com` for each entry; null
+leaves the grant as it was. `deploy_policy_json` now grants on ARNs built from the function names
+and the current partition, region and account, bare and `:*`, and the alias grant on
+`<name>:<alias>` for each entry of `deploy_targets`, instead of on the function and alias resource
+ARNs. The deploy job's `get-function` on a function that does not exist yet then answers
+`ResourceNotFoundException`, which it skips, rather than `AccessDeniedException`. The rendered
+policy is the same set of ARNs for existing functions, so consumers attaching it see no diff once
+the functions exist. The module now reads `aws_partition`, `aws_region` and `aws_caller_identity`.
+Per-worker `sqs_visibility_timeout_seconds` keeps working and is documented as superseded by the
+`lambda-event-source` check.
+
+Each worker takes `inherit_api_environment` (default true, **no plan change**). False leaves the
+top-level `environment_variables` out of that worker, which then carries only its own
+`environment_variables` plus the Web Adapter variables when `web_adapter` is true. The existing
+check that fails the plan when a function's merged environment passes 4096 bytes as JSON now has
+worker tests too.
+
 ## 2.48.0
 
 Targets 2.48.0.

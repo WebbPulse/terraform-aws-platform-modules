@@ -51,7 +51,7 @@ locals {
         memory_size                    = w.memory_size
         timeout                        = w.timeout
         ephemeral_storage_size         = w.ephemeral_storage_size
-        environment_variables          = merge(w.web_adapter ? local.web_adapter_environment : {}, var.environment_variables, w.environment_variables)
+        environment_variables          = merge(w.web_adapter ? local.web_adapter_environment : {}, w.inherit_api_environment ? var.environment_variables : {}, w.environment_variables)
         reserved_concurrent_executions = w.reserved_concurrent_executions
         snapstart                      = w.snapstart
         extra_aliases                  = w.extra_aliases
@@ -147,12 +147,25 @@ locals {
             Resource = role.secret_arns
           },
         ],
-        length(role.kms_key_arns) == 0 ? [] : [
+        length(role.kms_key_arns) == 0 || role.kms_via_services != null ? [] : [
           {
             Sid      = "DecryptWithKeys"
             Effect   = "Allow"
             Action   = ["kms:Decrypt"]
             Resource = role.kms_key_arns
+          },
+        ],
+        length(role.kms_key_arns) == 0 || role.kms_via_services == null ? [] : [
+          {
+            Sid      = "DecryptWithKeys"
+            Effect   = "Allow"
+            Action   = ["kms:Decrypt"]
+            Resource = role.kms_key_arns
+            Condition = {
+              StringEquals = {
+                "kms:ViaService" = [for service in coalesce(role.kms_via_services, []) : "${service}.${data.aws_region.current.region}.amazonaws.com"]
+              }
+            }
           },
         ],
       )
@@ -200,7 +213,11 @@ locals {
     )
   })
 
-  artifact_partition = split(":", local.api_function.arn)[1]
+  artifact_partition = data.aws_partition.current.partition
+
+  deploy_function_arn_prefix = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:"
+
+  deploy_function_arns = [for k, f in local.functions : "${local.deploy_function_arn_prefix}${f.function_name}"]
 
   deploy_policy_json = jsonencode({
     Version = "2012-10-17"
@@ -215,13 +232,13 @@ locals {
             "lambda:GetFunction",
             "lambda:GetFunctionConfiguration",
           ]
-          Resource = flatten([for arn in local.prune_function_arns : [arn, "${arn}:*"]])
+          Resource = flatten([for arn in local.deploy_function_arns : [arn, "${arn}:*"]])
         },
         {
           Sid      = "MoveAliases"
           Effect   = "Allow"
           Action   = ["lambda:GetAlias", "lambda:UpdateAlias"]
-          Resource = concat(local.prune_function_arns, [for k, a in local.alias_resources : a.arn])
+          Resource = concat(local.deploy_function_arns, flatten([for name, aliases in local.deploy_targets : [for a in aliases : "${local.deploy_function_arn_prefix}${name}:${a}"]]))
         },
         {
           Sid      = "ReadArtifacts"

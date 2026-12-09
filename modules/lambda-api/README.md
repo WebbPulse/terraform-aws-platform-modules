@@ -232,7 +232,7 @@ SnapStart and provisioned concurrency.
 
 `workers` is a map of further functions keyed by a short name. Each one runs the shared zip with its
 own `handler`, `timeout` (up to 900 s), `memory_size`, `ephemeral_storage_size` and
-`environment_variables`, which merge over the top-level ones. Each gets the `live` alias, plus one
+`environment_variables`, which merge over the top-level ones unless `inherit_api_environment` is false, which gives the worker only its own plus the Web Adapter variables when `web_adapter` is true, for a worker that would otherwise cross the 4 KB limit. Each gets the `live` alias, plus one
 alias per entry in `extra_aliases`. Every alias is kept on the same version as `live`: by the deploy
 step under `ci` delivery, and by Terraform under `terraform`. Each worker is pruned like the API
 function. Every worker runs as the one shared `<name>-worker` role.
@@ -250,10 +250,14 @@ Concurrency:
   `reserved_concurrent_executions` on its worker entry. That is opt-in and unset by default.
   Reserved concurrency is taken out of the account's pool even when idle.
 
-Set `sqs_visibility_timeout_seconds` to the visibility timeout of the queue feeding a worker. The
-plan then fails unless it is at least six times the worker's `timeout`, the AWS guidance for SQS
-event sources. A shorter timeout returns a message to the queue while its first attempt is still
-running.
+Check queue visibility timeouts in `lambda-event-source` instead: pass the worker's `timeout` as
+`function_timeout_seconds` and each queue's visibility timeout as that mapping's
+`queue_visibility_timeout_seconds`. The plan then fails unless every queue's timeout is at least six
+times the worker's, the AWS guidance for SQS event sources, and one mapping can lower its own
+`minimum_visibility_multiplier` (never under 1) without relaxing the others. A shorter timeout
+returns a message to the queue while its first attempt is still running. The per-worker
+`sqs_visibility_timeout_seconds` is superseded by that check, since it holds one value for a worker
+that several queues may feed; it still fails the plan under six times `timeout` when set.
 
 ## IAM
 
@@ -273,6 +277,11 @@ Each role gets one inline policy, `lambda-api-runtime`, with exactly:
 | `ManageVpcNetworkInterfaces` | `ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeSubnets`, `ec2:DeleteNetworkInterface`, `ec2:AssignPrivateIpAddresses`, `ec2:UnassignPrivateIpAddresses` | `*` | `vpc_config` set |
 | `ReadSecrets` | `secretsmanager:GetSecretValue` | `<role>.secret_arns` | list not empty |
 | `DecryptWithKeys` | `kms:Decrypt` | `<role>.kms_key_arns` | list not empty |
+
+Set `<role>.kms_via_services` to service prefixes such as `["secretsmanager", "dynamodb"]` to put a
+`kms:ViaService` condition on `DecryptWithKeys`, one `<service>.<region>.amazonaws.com` per entry in
+the current region, so the keys decrypt only through those services. Null, the default, leaves the
+grant unconditioned.
 
 Anything else the application needs goes on the role:
 
@@ -337,12 +346,15 @@ The `python-lambda-zip` workflow assumes this role through GitHub OIDC. It needs
 ### The deploy role: publishing (`deploy_policy_json`)
 
 The publish step above needs the `deploy_policy_json` output, attached to its role in the plane
-that owns that role. It is built from the real ARNs and grants exactly:
+that owns that role. It is built from the function names, `arn:<partition>:lambda:<region>:<account>:function:<name>`,
+not from the function resources, so a deploy job that checks for a function before publishing it
+gets `ResourceNotFoundException` rather than `AccessDeniedException` while it does not exist yet. It
+grants exactly:
 
 - `PublishCode`: `lambda:UpdateFunctionCode`, `lambda:PublishVersion`, `lambda:GetFunction` and
   `lambda:GetFunctionConfiguration`, on every function and its versions (`<arn>` and `<arn>:*`).
-- `MoveAliases`: `lambda:GetAlias` and `lambda:UpdateAlias`, on every function and every alias,
-  including `extra_aliases`.
+- `MoveAliases`: `lambda:GetAlias` and `lambda:UpdateAlias`, on every function and every alias in
+  `deploy_targets`, including `extra_aliases`.
 - `ReadArtifacts`: `s3:GetObject` and `s3:GetObjectVersion` on
   `arn:aws:s3:::<bucket>/<prefix>/*`. Lambda fetches the zip with the caller's credentials, not as
   a service. On an SSE-KMS bucket, also grant `kms:Decrypt` on the bucket key.
@@ -505,7 +517,7 @@ entirely, or `warm_ping = false` to turn it off.
 | `snapstart` | SnapStart on the API function's published versions | `false` |
 | `lambda_permission_statement_id` | Statement id passed to http-api in `http_api_integration`; null lets http-api derive one | `null` |
 | `workers` | Map of worker functions; see the shape below | `{}` |
-| `api_role` | API role: `name`, `additional_policy_arns`, `inline_policies`, `secret_arns`, `kms_key_arns`, `permissions_boundary` | `{}` |
+| `api_role` | API role: `name`, `additional_policy_arns`, `inline_policies`, `secret_arns`, `kms_key_arns`, `kms_via_services`, `permissions_boundary` | `{}` |
 | `worker_role` | Shared worker role, same fields | `{}` |
 | `tracing_mode` | `Active`, `PassThrough`, or null to omit the block; set adds the X-Ray grants | `null` |
 | `vpc_config` | `{ subnet_ids, security_group_ids }` for every function; set adds the ENI grants | `null` |
@@ -533,11 +545,12 @@ workers = map(object({
   timeout                        = optional(number, 60)      # up to 900
   ephemeral_storage_size         = optional(number, 512)
   environment_variables          = optional(map(string), {}) # merged over environment_variables
+  inherit_api_environment        = optional(bool, true)      # false: own variables plus the adapter's only
   reserved_concurrent_executions = optional(number)          # opt-in, for capping a stream consumer
   snapstart                      = optional(bool, false)
   description                    = optional(string)
   extra_aliases                  = optional(list(string), [])
-  sqs_visibility_timeout_seconds = optional(number)          # checked >= 6 x timeout
+  sqs_visibility_timeout_seconds = optional(number)          # superseded by lambda-event-source; checked >= 6 x timeout
 }))
 ```
 

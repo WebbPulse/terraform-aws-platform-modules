@@ -19,6 +19,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 run "the_api_function_runs_run_sh_behind_the_pinned_web_adapter" {
   command = plan
 

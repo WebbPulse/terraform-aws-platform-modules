@@ -156,13 +156,19 @@ variable "workers" {
       timeout                        seconds, 1 to 900, 60 when unset
       ephemeral_storage_size         /tmp in MB, 512 to 10240, 512 when unset
       environment_variables          merged over the top-level environment_variables
+      inherit_api_environment        true by default, merging the top-level environment_variables
+                                     under the worker's own; false gives the worker only its own
+                                     environment_variables plus what the module injects, which is
+                                     AWS_LAMBDA_EXEC_WRAPPER, AWS_LWA_PORT and
+                                     AWS_LWA_READINESS_CHECK_PATH when web_adapter is true
       reserved_concurrent_executions unset by default; opt in to cap a stream consumer
       snapstart                      SnapStart on its published versions, false when unset
       description                    shown on the function
       extra_aliases                  further aliases kept on the same version as alias_name, one
                                      per stream consumer that needs its own qualifier
-      sqs_visibility_timeout_seconds the visibility timeout of the queue that feeds it, checked to
-                                     be at least six times timeout, as Lambda recommends
+      sqs_visibility_timeout_seconds superseded by the lambda-event-source module's per-mapping
+                                     check, which covers a worker fed by several queues; still
+                                     checked to be at least six times timeout when set
   EOT
 
   type = map(object({
@@ -173,6 +179,7 @@ variable "workers" {
     timeout                        = optional(number, 60)
     ephemeral_storage_size         = optional(number, 512)
     environment_variables          = optional(map(string), {})
+    inherit_api_environment        = optional(bool, true)
     reserved_concurrent_executions = optional(number)
     snapstart                      = optional(bool, false)
     description                    = optional(string)
@@ -242,6 +249,10 @@ variable "api_role" {
       inline_policies         inline policy JSON documents, keyed by a stable policy name
       secret_arns             Secrets Manager secrets the function may read with GetSecretValue
       kms_key_arns            KMS keys the function may Decrypt with, for those secrets or its data
+      kms_via_services        service prefixes such as secretsmanager or dynamodb; when set, the
+                              Decrypt grant carries a kms:ViaService condition naming each one in
+                              the current region, so the keys decrypt only through those services.
+                              Null, the default, leaves the grant unconditioned
       permissions_boundary    ARN of a permissions boundary for the role
   EOT
   type = object({
@@ -250,6 +261,7 @@ variable "api_role" {
     inline_policies        = optional(map(string), {})
     secret_arns            = optional(list(string), [])
     kms_key_arns           = optional(list(string), [])
+    kms_via_services       = optional(list(string))
     permissions_boundary   = optional(string)
   })
   default = {}
@@ -257,6 +269,11 @@ variable "api_role" {
   validation {
     condition     = alltrue([for _, arn in var.api_role.additional_policy_arns : can(regex("^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$", arn))])
     error_message = "Every api_role.additional_policy_arns value must be a managed policy ARN, arn:aws:iam::<account or aws>:policy/<name>."
+  }
+
+  validation {
+    condition     = var.api_role.kms_via_services == null || try(length(var.api_role.kms_via_services) > 0 && alltrue([for service in var.api_role.kms_via_services : can(regex("^[a-z0-9-]+$", service))]), false)
+    error_message = "api_role.kms_via_services must be null or a non-empty list of service prefixes such as secretsmanager, dynamodb or s3, without the region or amazonaws.com."
   }
 }
 
@@ -268,6 +285,7 @@ variable "worker_role" {
     inline_policies        = optional(map(string), {})
     secret_arns            = optional(list(string), [])
     kms_key_arns           = optional(list(string), [])
+    kms_via_services       = optional(list(string))
     permissions_boundary   = optional(string)
   })
   default = {}
@@ -275,6 +293,11 @@ variable "worker_role" {
   validation {
     condition     = alltrue([for _, arn in var.worker_role.additional_policy_arns : can(regex("^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$", arn))])
     error_message = "Every worker_role.additional_policy_arns value must be a managed policy ARN, arn:aws:iam::<account or aws>:policy/<name>."
+  }
+
+  validation {
+    condition     = var.worker_role.kms_via_services == null || try(length(var.worker_role.kms_via_services) > 0 && alltrue([for service in var.worker_role.kms_via_services : can(regex("^[a-z0-9-]+$", service))]), false)
+    error_message = "worker_role.kms_via_services must be null or a non-empty list of service prefixes such as secretsmanager, dynamodb or s3, without the region or amazonaws.com."
   }
 }
 

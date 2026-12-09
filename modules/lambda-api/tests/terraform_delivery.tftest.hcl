@@ -17,6 +17,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 run "terraform_delivery_publishes_and_moves_every_alias_in_the_apply" {
   command = plan
 

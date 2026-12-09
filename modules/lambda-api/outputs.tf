@@ -96,7 +96,7 @@ output "deploy_targets" {
 }
 
 output "deploy_policy_json" {
-  description = "Policy for the deploy job's role: UpdateFunctionCode, PublishVersion, GetFunction and GetFunctionConfiguration on every function and its versions, GetAlias and UpdateAlias on every alias, and s3:GetObject and GetObjectVersion under the artifact prefix. Attach it in the plane that owns the deploy role."
+  description = "Policy for the deploy job's role: UpdateFunctionCode, PublishVersion, GetFunction and GetFunctionConfiguration on every function and its versions, GetAlias and UpdateAlias on every function and alias in deploy_targets, all on ARNs built from the function names rather than the function resources, so a function that does not exist yet reads as ResourceNotFoundException instead of AccessDeniedException; and s3:GetObject and GetObjectVersion under the artifact prefix. Attach it in the plane that owns the deploy role."
   value       = local.deploy_policy_json
 }
 
