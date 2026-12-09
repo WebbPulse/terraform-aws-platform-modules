@@ -199,9 +199,10 @@ variable "lambda_image_deploy" {
 }
 
 variable "lambda_zip_deploy" {
-  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement goes in a managed policy named <role_name>-lambda-zip-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
+  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). invoke_function_arns get lambda:InvokeFunction on each function and on <arn>:*, so a post deploy smoke invoke of an alias is allowed (sid LambdaSmokeInvoke). Unlike lambda_image_deploy, omitting it or passing an empty list grants no invoke, so callers that predate the input plan no change; pass the same ARNs as function_arns to smoke the deployed functions. Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement goes in a managed policy named <role_name>-lambda-zip-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
-    function_arns = list(string)
+    function_arns        = list(string)
+    invoke_function_arns = optional(list(string), [])
   })
   default = null
 
@@ -212,7 +213,7 @@ variable "lambda_zip_deploy" {
 
   validation {
     condition = var.lambda_zip_deploy == null || alltrue([
-      for arn in try(var.lambda_zip_deploy.function_arns, []) :
+      for arn in concat(try(var.lambda_zip_deploy.function_arns, []), try(var.lambda_zip_deploy.invoke_function_arns, [])) :
       can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))
     ])
     error_message = "Every lambda_zip_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>; the preset adds the :* qualifier itself."
@@ -221,6 +222,11 @@ variable "lambda_zip_deploy" {
   validation {
     condition     = var.lambda_zip_deploy == null || length(distinct(try(var.lambda_zip_deploy.function_arns, []))) == length(try(var.lambda_zip_deploy.function_arns, []))
     error_message = "lambda_zip_deploy.function_arns contains a duplicate entry."
+  }
+
+  validation {
+    condition     = var.lambda_zip_deploy == null || length(distinct(try(var.lambda_zip_deploy.invoke_function_arns, []))) == length(try(var.lambda_zip_deploy.invoke_function_arns, []))
+    error_message = "lambda_zip_deploy.invoke_function_arns contains a duplicate entry."
   }
 }
 

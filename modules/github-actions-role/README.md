@@ -47,7 +47,7 @@ module "github_actions_role" {
 | `managed_statements` | Statements in the same shape for an attached `<role_name>-managed-statements` policy; empty creates none | `[]` |
 | `additional_policy_arns` | Consumer-owned or AWS managed policy ARNs to attach, by position | `[]` |
 | `lambda_image_deploy` | Preset: `{ function_arns, invoke_function_arns }` for image deploys and a smoke invoke | `null` |
-| `lambda_zip_deploy` | Preset: `{ function_arns }` for zip deploys that publish a version and move an alias | `null` |
+| `lambda_zip_deploy` | Preset: `{ function_arns, invoke_function_arns }` for zip deploys that publish a version and move an alias, and an alias smoke invoke | `null` |
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
 | `spa_deploy` | Preset: `{ bucket_arns, distribution_arns }` for an S3 sync and CloudFront invalidation | `null` |
 
@@ -73,6 +73,7 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `lambda_image_deploy` | `LambdaImageDeploy` | `lambda:UpdateFunctionCode`, `PublishVersion`, `GetFunction`, `GetFunctionConfiguration`, `GetFunctionCodeSigningConfig` on `function_arns` |
 | `lambda_image_deploy` | `LambdaSmokeInvoke` | `lambda:InvokeFunction` on `invoke_function_arns`; null reuses `function_arns`, `[]` drops the statement |
 | `lambda_zip_deploy` | `LambdaZipDeploy` | `lambda:GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `PublishVersion`, `GetAlias`, `UpdateAlias` on each of `function_arns` and `<arn>:*` |
+| `lambda_zip_deploy` | `LambdaSmokeInvoke` | `lambda:InvokeFunction` on each of `invoke_function_arns` and `<arn>:*`; omitted or `[]` drops the statement |
 | `ecr_push` | `EcrAuth` | `ecr:GetAuthorizationToken` on `*` |
 | `ecr_push` | `EcrPush` | layer upload, `PutImage`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer`, `GetRepositoryPolicy` on `repository_arns` |
 | `ecr_push` | `EcrPull` | `BatchCheckLayerAvailability`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer` on `pull_repository_arns`, omitted when empty |
@@ -87,6 +88,7 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `role_name` | Role name, for attachments made outside the module |
 | `oidc_provider_arn` | ARN of the provider the role trusts, created or passed in |
 | `managed_policy_arns` | ARNs of the managed policies the module created, keyed by preset or `managed_statements` |
+| `preset_policy_attachment_ids` | IDs of the role attachments of those policies, same keys, for `depends_on` |
 
 ## Gotchas
 
@@ -128,6 +130,13 @@ Each enabled preset renders its fixed statements into its own customer-managed p
   or build the ARNs from the function names so the policy does not wait on the functions. It
   grants the same Lambda actions as `lambda-api`'s `deploy_policy_json` but not its artifact
   `s3:GetObject`; grant that through `policy_statements`.
+- `lambda_zip_deploy.invoke_function_arns` differs from `lambda_image_deploy`'s: omitted means no
+  invoke, not the deployed functions, so a caller that predates it plans no change. The smoke
+  invoke calls an alias, so the grant covers `<arn>:*`. Pass the same list as `function_arns` to
+  smoke every deployed function.
+- Terraform does not order a consumer's own policy changes after the module's attachments. A
+  consumer that drops a grant the module now carries should add `depends_on` on
+  `preset_policy_attachment_ids`, so a deploy running mid-apply is not briefly denied.
 - IAM caps the inline policies on a role at 10240 characters together and each managed policy at
   6144; the plan fails on either rather than the apply. Move large statement sets into
   `managed_statements` or a policy passed through `additional_policy_arns`. A role takes 10 managed

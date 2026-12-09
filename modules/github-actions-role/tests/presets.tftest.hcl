@@ -357,3 +357,86 @@ run "presets_do_not_touch_the_trust_policy" {
     error_message = "The presets only add permission statements; the trust subjects must render exactly as before."
   }
 }
+
+run "the_zip_preset_grants_smoke_invoke_on_each_listed_function_and_its_qualifiers" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns        = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api", "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker"]
+      invoke_function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+    }
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement[1] == {
+      Sid      = "LambdaSmokeInvoke"
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api", "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*"]
+    }
+    error_message = "invoke_function_arns must add one LambdaSmokeInvoke statement to the zip preset's policy, on exactly the listed functions and their :* qualifiers, so an alias smoke invoke is allowed."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement) == 2 && keys(aws_iam_policy.this) == ["lambda_zip_deploy"]
+    error_message = "The zip smoke invoke must live in the zip preset's managed policy, without enabling any other preset."
+  }
+}
+
+run "the_zip_preset_grants_no_invoke_when_invoke_function_arns_is_omitted" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+    }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement : s.Sid] == ["LambdaZipDeploy"]
+    error_message = "With invoke_function_arns omitted the zip preset must grant no invoke, so a caller that predates the input plans no change."
+  }
+}
+
+run "the_zip_preset_grants_no_invoke_for_an_empty_invoke_list" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns        = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+      invoke_function_arns = []
+    }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement : s.Sid] == ["LambdaZipDeploy"]
+    error_message = "An empty invoke_function_arns must grant no lambda:InvokeFunction at all."
+  }
+}
+
+run "a_qualified_zip_invoke_arn_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns        = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+      invoke_function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:live"]
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}
+
+run "a_duplicate_zip_invoke_arn_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns        = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+      invoke_function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api", "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}
