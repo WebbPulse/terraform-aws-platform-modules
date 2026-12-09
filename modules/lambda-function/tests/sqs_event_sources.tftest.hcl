@@ -457,3 +457,158 @@ run "a_large_batch_with_a_zero_window_under_the_alias_is_rejected" {
 
   expect_failures = [var.sqs_event_sources]
 }
+
+run "an_sqs_mapping_invokes_this_function_unqualified_by_default" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.sqs["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    error_message = "With neither function_name nor function_qualifier set the mapping must invoke this function's unqualified ARN, the exact value it had before retargeting existed, so an existing consumer sees no plan change."
+  }
+}
+
+run "an_sqs_mapping_retargets_onto_another_functions_alias" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn          = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_name      = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.sqs["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+    error_message = "function_name and function_qualifier must combine into the qualified ARN the mapping invokes, so a cutover moves the existing mapping onto the worker alias in place and keeps its redrive state."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.sqs_event_source) == 1
+    error_message = "Retargeting must not drop this function's own source grant: the mapping key is unchanged, and the old target keeps reading until the update lands."
+  }
+}
+
+run "an_sqs_qualifier_alone_targets_an_alias_of_this_function" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn          = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.sqs["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:live"
+    error_message = "A qualifier with no function_name must qualify this function's own ARN."
+  }
+}
+
+run "an_sqs_function_name_alone_is_used_as_given" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn     = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_name = "example-staging-worker"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.sqs["issues"].function_name == "example-staging-worker"
+    error_message = "A function_name with no qualifier must reach the mapping unchanged."
+  }
+}
+
+run "an_sqs_qualifier_on_a_qualified_arn_is_rejected" {
+  command = plan
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn          = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_name      = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  expect_failures = [var.sqs_event_sources]
+}
+
+run "an_sqs_malformed_qualifier_is_rejected" {
+  command = plan
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn          = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_qualifier = "live:v2"
+      }
+    }
+  }
+
+  expect_failures = [var.sqs_event_sources]
+}
+
+run "an_sqs_empty_function_name_is_rejected" {
+  command = plan
+
+  variables {
+    sqs_event_sources = {
+      issues = {
+        queue_arn     = "arn:aws:sqs:us-west-2:123456789012:example-staging-issues"
+        function_name = ""
+      }
+    }
+  }
+
+  expect_failures = [var.sqs_event_sources]
+}

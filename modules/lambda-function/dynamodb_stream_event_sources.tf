@@ -2,7 +2,7 @@ resource "aws_lambda_event_source_mapping" "dynamodb_stream" {
   for_each = var.dynamodb_stream_event_sources
 
   event_source_arn  = each.value.stream_arn
-  function_name     = aws_lambda_function.this.arn
+  function_name     = local.dynamodb_stream_event_source_function_targets[each.key]
   enabled           = each.value.enabled
   starting_position = each.value.starting_position
 

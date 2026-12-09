@@ -456,3 +456,158 @@ run "a_maximum_record_age_below_a_minute_is_rejected" {
 
   expect_failures = [var.dynamodb_stream_event_sources]
 }
+
+run "a_stream_mapping_invokes_this_function_unqualified_by_default" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.dynamodb_stream["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    error_message = "With neither function_name nor function_qualifier set the mapping must invoke this function's unqualified ARN, the exact value it had before retargeting existed, so an existing consumer sees no plan change."
+  }
+}
+
+run "a_stream_mapping_retargets_onto_another_functions_alias" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn         = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_name      = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.dynamodb_stream["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+    error_message = "function_name and function_qualifier must combine into the qualified ARN the mapping invokes, so a cutover moves the existing mapping onto the worker alias in place and keeps its stream checkpoint."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.dynamodb_stream_event_source) == 1
+    error_message = "Retargeting must not drop this function's own source grant: the mapping key is unchanged, and the old target keeps reading until the update lands."
+  }
+}
+
+run "a_stream_qualifier_alone_targets_an_alias_of_this_function" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn         = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.dynamodb_stream["issues"].function_name == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:live"
+    error_message = "A qualifier with no function_name must qualify this function's own ARN."
+  }
+}
+
+run "a_stream_function_name_alone_is_used_as_given" {
+  command = plan
+
+  override_resource {
+    target          = aws_lambda_function.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
+    }
+  }
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn    = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_name = "example-staging-worker"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_lambda_event_source_mapping.dynamodb_stream["issues"].function_name == "example-staging-worker"
+    error_message = "A function_name with no qualifier must reach the mapping unchanged."
+  }
+}
+
+run "a_stream_qualifier_on_a_qualified_arn_is_rejected" {
+  command = plan
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn         = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_name      = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-worker:live"
+        function_qualifier = "live"
+      }
+    }
+  }
+
+  expect_failures = [var.dynamodb_stream_event_sources]
+}
+
+run "a_stream_malformed_qualifier_is_rejected" {
+  command = plan
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn         = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_qualifier = "live:v2"
+      }
+    }
+  }
+
+  expect_failures = [var.dynamodb_stream_event_sources]
+}
+
+run "a_stream_empty_function_name_is_rejected" {
+  command = plan
+
+  variables {
+    dynamodb_stream_event_sources = {
+      issues = {
+        stream_arn    = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-issues/stream/2026-09-17T00:00:00.000"
+        function_name = ""
+      }
+    }
+  }
+
+  expect_failures = [var.dynamodb_stream_event_sources]
+}
