@@ -17,6 +17,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_bootstrap_artifact" {
   command = plan
 

@@ -30,6 +30,17 @@ variable "function_qualifier" {
   }
 }
 
+variable "function_timeout_seconds" {
+  description = "The target function's timeout in seconds, such as a lambda-api worker's timeout. When set, every SQS mapping with queue_visibility_timeout_seconds is checked to keep that queue's visibility timeout at least its minimum_visibility_multiplier times this. Null, the default, skips the check."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.function_timeout_seconds == null || try(var.function_timeout_seconds >= 1 && var.function_timeout_seconds <= 900, false)
+    error_message = "function_timeout_seconds must be from 1 to 900, the Lambda timeout range."
+  }
+}
+
 variable "role_name" {
   description = "Name of the target function's execution role, which is what an aws_iam_role_policy takes as its role argument, for example the <app>-worker role the lambda-api module creates. Each mapping gets one inline policy on it granting what Lambda needs to read that source, plus the send on its on failure destination when one is set. Lambda checks these during CreateEventSourceMapping, which is why the grant and the mapping live in one module and are ordered. Required when attach_role_policies is true."
   type        = string
@@ -72,6 +83,13 @@ variable "event_sources" {
                                           function: it throttles the poller instead of the function,
                                           so messages wait in the queue instead of failing into a
                                           throttle and burning receive counts toward the DLQ.
+      queue_visibility_timeout_seconds    the queue's visibility timeout, checked against
+                                          function_timeout_seconds when both are set, so a message
+                                          cannot come back while its first attempt still runs
+      minimum_visibility_multiplier       how many times function_timeout_seconds that visibility
+                                          timeout must be, 6 by default as Lambda recommends; lower
+                                          it for one queue whose messages finish well inside the
+                                          timeout, never under 1
 
     DynamoDB and Kinesis streams only:
       starting_position                   LATEST (default), TRIM_HORIZON or, Kinesis only, AT_TIMESTAMP
@@ -98,6 +116,8 @@ variable "event_sources" {
     filter_patterns                    = optional(list(string), [])
     kms_key_arn                        = optional(string)
     maximum_concurrency                = optional(number)
+    queue_visibility_timeout_seconds   = optional(number)
+    minimum_visibility_multiplier      = optional(number, 6)
     starting_position                  = optional(string)
     starting_position_timestamp        = optional(string)
     bisect_batch_on_function_error     = optional(bool)
@@ -205,6 +225,31 @@ variable "event_sources" {
       ])
     ])
     error_message = "An SQS event_sources entry sets a stream-only setting: starting_position, starting_position_timestamp, bisect_batch_on_function_error, maximum_retry_attempts, maximum_record_age_in_seconds, parallelization_factor, tumbling_window_in_seconds or on_failure_destination_arn. An SQS mapping retries through the queue's redrive policy and parks failures in its dead letter queue instead."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.event_sources :
+      split(":", source.source_arn)[2] == "sqs" || (source.queue_visibility_timeout_seconds == null && source.minimum_visibility_multiplier == 6)
+    ])
+    error_message = "event_sources queue_visibility_timeout_seconds and minimum_visibility_multiplier apply to SQS sources only."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.event_sources :
+      source.minimum_visibility_multiplier != null && try(source.minimum_visibility_multiplier >= 1, false) &&
+      (source.queue_visibility_timeout_seconds == null || try(source.queue_visibility_timeout_seconds >= 0 && source.queue_visibility_timeout_seconds <= 43200, false))
+    ])
+    error_message = "event_sources minimum_visibility_multiplier must be at least 1, since a visibility timeout under the function timeout redelivers every slow message, and queue_visibility_timeout_seconds must be from 0 to 43200."
+  }
+
+  validation {
+    condition = var.function_timeout_seconds == null || alltrue([
+      for key, source in var.event_sources :
+      source.queue_visibility_timeout_seconds == null || try(source.queue_visibility_timeout_seconds >= source.minimum_visibility_multiplier * var.function_timeout_seconds, false)
+    ])
+    error_message = "A queue's visibility timeout must be at least minimum_visibility_multiplier times the function timeout, or a message comes back while the first attempt still runs: ${join(", ", [for key, source in var.event_sources : "${key} has ${coalesce(source.queue_visibility_timeout_seconds, 0)}s against a ${coalesce(var.function_timeout_seconds, 0)}s timeout, needs ${coalesce(source.minimum_visibility_multiplier, 6) * coalesce(var.function_timeout_seconds, 0)}s" if var.function_timeout_seconds != null && source.queue_visibility_timeout_seconds != null && try(source.queue_visibility_timeout_seconds < source.minimum_visibility_multiplier * var.function_timeout_seconds, false)])}."
   }
 
   validation {

@@ -17,6 +17,13 @@ provider "aws" {
   skip_region_validation      = true
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "123456789012"
+  }
+}
+
 override_resource {
   target          = aws_cloudwatch_log_group.this
   override_during = plan
@@ -161,4 +168,83 @@ run "the_deploy_prefix_can_be_set" {
     condition     = jsondecode(output.deploy_policy_json).Statement[2].Resource == "arn:aws:s3:::example-test-lambda-artifacts/lambda/*"
     error_message = "deploy_artifact_s3_prefix must replace the derived prefix."
   }
+}
+
+run "the_deploy_policy_is_built_from_function_names_not_resource_arns" {
+  command = plan
+
+  variables {
+    workers = {
+      stream = {
+        handler       = "app.stream.handler"
+        extra_aliases = ["orders"]
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(output.deploy_policy_json).Statement[0].Resource == [
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-api",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-api:*",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-stream",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-stream:*",
+    ]
+    error_message = "GetFunction and the other deploy actions must be granted on ARNs built from the function names, bare and :*, so a function that does not exist yet answers ResourceNotFoundException instead of AccessDeniedException."
+  }
+
+  assert {
+    condition = jsondecode(output.deploy_policy_json).Statement[1].Resource == [
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-api",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-stream",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-api:live",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-stream:live",
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-stream:orders",
+    ]
+    error_message = "The alias grant must name each function and each alias from deploy_targets."
+  }
+
+  assert {
+    condition     = !contains(jsondecode(output.deploy_policy_json).Statement[0].Resource, "arn:aws:lambda:us-west-2:123456789012:function:example")
+    error_message = "The deploy policy must not use the function resource ARNs."
+  }
+}
+
+run "kms_via_services_conditions_the_decrypt_grant" {
+  command = plan
+
+  variables {
+    api_role = {
+      kms_key_arns     = ["arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"]
+      kms_via_services = ["secretsmanager", "dynamodb"]
+    }
+    workers = {
+      export = { handler = "app.export.handler" }
+    }
+    worker_role = {
+      kms_key_arns = ["arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"]
+    }
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.runtime["api"].policy).Statement : s if s.Sid == "DecryptWithKeys"]).Condition == { StringEquals = { "kms:ViaService" = ["secretsmanager.us-west-2.amazonaws.com", "dynamodb.us-west-2.amazonaws.com"] } }
+    error_message = "kms_via_services must condition Decrypt on kms:ViaService for each service in the current region."
+  }
+
+  assert {
+    condition     = !can(one([for s in jsondecode(aws_iam_role_policy.runtime["worker"].policy).Statement : s if s.Sid == "DecryptWithKeys"]).Condition)
+    error_message = "Without kms_via_services the Decrypt grant must stay unconditioned."
+  }
+}
+
+run "kms_via_services_rejects_a_full_endpoint" {
+  command = plan
+
+  variables {
+    api_role = {
+      kms_key_arns     = ["arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"]
+      kms_via_services = ["secretsmanager.us-west-2.amazonaws.com"]
+    }
+  }
+
+  expect_failures = [var.api_role]
 }

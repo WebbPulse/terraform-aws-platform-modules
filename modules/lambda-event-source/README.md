@@ -60,6 +60,7 @@ the worker's reserved concurrency, which the `lambda-api` module takes as an opt
 | `role_name` | The target's execution role name, which gets one inline policy per mapping. Required when `attach_role_policies` is true. | `null` |
 | `attach_role_policies` | Set false to attach nothing and use the `policy_json` output instead. Known at plan time, so an unknown `role_name` never makes the count unknown. | `true` |
 | `policy_name_prefix` | Inline policies are named `<prefix>-<key>`. | `"event-source"` |
+| `function_timeout_seconds` | The target's timeout, such as the `lambda-api` worker's `timeout`. Set, it checks each SQS mapping's `queue_visibility_timeout_seconds`. | `null` |
 | `event_sources` | Map of a stable key to one source, fields below. Must not be empty. | required |
 
 `event_sources` fields:
@@ -74,6 +75,8 @@ the worker's reserved concurrency, which the `lambda-api` module takes as an opt
 | `filter_patterns` | all | Filter patterns as JSON strings, from `jsonencode()`. | `[]` |
 | `kms_key_arn` | all | The source's customer managed key, granted `kms:Decrypt`. | `null` |
 | `maximum_concurrency` | SQS | `scaling_config` cap, 2 to 1000. The recommended cap on an SQS consumer. | `null` |
+| `queue_visibility_timeout_seconds` | SQS | The queue's visibility timeout, 0 to 43200. With `function_timeout_seconds` set, the plan fails unless it is at least `minimum_visibility_multiplier` times that timeout. | `null` |
+| `minimum_visibility_multiplier` | SQS | The multiple of the function timeout this queue's visibility timeout must reach, at least 1. Lower it for one queue whose messages finish well inside the timeout; the other mappings keep 6. | `6` |
 | `starting_position` | streams | `LATEST`, `TRIM_HORIZON`, or on Kinesis `AT_TIMESTAMP`. | `"LATEST"` |
 | `starting_position_timestamp` | Kinesis | RFC 3339 timestamp, with `AT_TIMESTAMP` only. | `null` |
 | `bisect_batch_on_function_error` | streams | Split a failing batch to isolate the bad record. | `true` |

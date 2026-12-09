@@ -352,3 +352,124 @@ run "an_empty_map_is_rejected" {
 
   expect_failures = [var.event_sources]
 }
+
+run "each_queue_is_checked_against_six_times_the_function_timeout_by_default" {
+  command = plan
+
+  variables {
+    function_timeout_seconds = 180
+    event_sources = {
+      jobs = { source_arn = "arn:aws:sqs:us-west-2:123456789012:example-staging-jobs", queue_visibility_timeout_seconds = 900 }
+    }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "a_queue_at_six_times_the_function_timeout_plans" {
+  command = plan
+
+  variables {
+    function_timeout_seconds = 180
+    event_sources = {
+      jobs = { source_arn = "arn:aws:sqs:us-west-2:123456789012:example-staging-jobs", queue_visibility_timeout_seconds = 1080 }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_lambda_event_source_mapping.this) == ["jobs"]
+    error_message = "A visibility timeout of six times the function timeout must pass the check."
+  }
+}
+
+run "one_mapping_can_lower_its_multiplier_while_the_others_keep_six" {
+  command = plan
+
+  variables {
+    function_timeout_seconds = 180
+    event_sources = {
+      quick = {
+        source_arn                       = "arn:aws:sqs:us-west-2:123456789012:example-staging-quick"
+        queue_visibility_timeout_seconds = 180
+        minimum_visibility_multiplier    = 1
+      }
+      long = {
+        source_arn                       = "arn:aws:sqs:us-west-2:123456789012:example-staging-long"
+        queue_visibility_timeout_seconds = 1080
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_lambda_event_source_mapping.this) == ["long", "quick"]
+    error_message = "A per-mapping multiplier must relax the check for that queue only."
+  }
+}
+
+run "the_override_does_not_leak_to_other_mappings" {
+  command = plan
+
+  variables {
+    function_timeout_seconds = 180
+    event_sources = {
+      quick = {
+        source_arn                       = "arn:aws:sqs:us-west-2:123456789012:example-staging-quick"
+        queue_visibility_timeout_seconds = 180
+        minimum_visibility_multiplier    = 1
+      }
+      other = {
+        source_arn                       = "arn:aws:sqs:us-west-2:123456789012:example-staging-other"
+        queue_visibility_timeout_seconds = 180
+      }
+    }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "a_multiplier_under_one_is_refused" {
+  command = plan
+
+  variables {
+    function_timeout_seconds = 180
+    event_sources = {
+      jobs = {
+        source_arn                       = "arn:aws:sqs:us-west-2:123456789012:example-staging-jobs"
+        queue_visibility_timeout_seconds = 180
+        minimum_visibility_multiplier    = 0.5
+      }
+    }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "visibility_settings_on_a_stream_are_refused" {
+  command = plan
+
+  variables {
+    event_sources = {
+      users = {
+        source_arn                       = "arn:aws:dynamodb:us-west-2:123456789012:table/example-staging-users/stream/2026-09-13T00:00:00.000"
+        queue_visibility_timeout_seconds = 900
+      }
+    }
+  }
+
+  expect_failures = [var.event_sources]
+}
+
+run "without_a_function_timeout_the_check_is_skipped" {
+  command = plan
+
+  variables {
+    event_sources = {
+      jobs = { source_arn = "arn:aws:sqs:us-west-2:123456789012:example-staging-jobs", queue_visibility_timeout_seconds = 30 }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_lambda_event_source_mapping.this) == ["jobs"]
+    error_message = "With function_timeout_seconds null there is nothing to check against."
+  }
+}
