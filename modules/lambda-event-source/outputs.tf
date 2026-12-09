@@ -1,6 +1,11 @@
 output "function_target" {
-  description = "The function name, ARN or alias ARN every mapping was given, with function_qualifier appended when that is set."
+  description = "The call-level function name, ARN or alias ARN, with function_qualifier appended when that is set. A mapping whose event_sources entry sets its own function_name or function_qualifier is given the value in function_targets instead."
   value       = local.function_target
+}
+
+output "function_targets" {
+  description = "The function name, ARN or alias ARN each mapping was given, keyed as event_sources was: the entry's own function_name and function_qualifier where set, the call's where null."
+  value       = local.function_targets
 }
 
 output "event_source_mapping_uuids" {

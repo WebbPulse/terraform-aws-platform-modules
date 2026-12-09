@@ -81,6 +81,7 @@ module "worker_lambda" {
 | `queue_url` | Queue URL, which is what every SQS API call takes rather than the ARN |
 | `queue_name` | Queue name with the `.fifo` suffix on a FIFO queue; the CloudWatch `QueueName` dimension |
 | `queue_id` | Queue id, which for SQS is its URL |
+| `visibility_timeout_seconds` | The queue's visibility timeout, for `lambda-event-source`'s `queue_visibility_timeout_seconds` |
 | `dead_letter_queue_arn` | Dead letter queue ARN |
 | `dead_letter_queue_url` | Dead letter queue URL, for a redrive or for draining it by hand |
 | `dead_letter_queue_name` | Dead letter queue name; the CloudWatch `QueueName` dimension for its alarm |

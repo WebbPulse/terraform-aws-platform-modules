@@ -2,7 +2,7 @@ resource "aws_lambda_event_source_mapping" "this" {
   for_each = local.event_sources
 
   event_source_arn = each.value.source_arn
-  function_name    = local.function_target
+  function_name    = local.function_targets[each.key]
   enabled          = each.value.enabled
 
   batch_size                         = each.value.batch_size
