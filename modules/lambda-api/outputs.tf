@@ -119,3 +119,13 @@ output "pruner_log_group_name" {
   description = "Log group of the version pruner, null when prune_versions is off. A run that could not delete a version logs a line with level ERROR."
   value       = one(aws_cloudwatch_log_group.pruner[*].name)
 }
+
+output "dynamodb_access_policy_json" {
+  description = "The policy each role's dynamodb_access renders, keyed api or worker. A role whose dynamodb_access names no table is absent."
+  value       = local.dynamodb_access_policy_json
+}
+
+output "dynamodb_access_policy_arns" {
+  description = "ARN of the <role name>-dynamodb-access managed policy attached to each role, keyed api or worker. A role whose dynamodb_access names no table is absent."
+  value       = { for role_key, policy in aws_iam_policy.dynamodb_access : role_key => policy.arn }
+}

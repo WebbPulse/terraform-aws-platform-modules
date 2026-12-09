@@ -44,3 +44,27 @@ resource "aws_iam_role_policy_attachment" "additional" {
   role       = aws_iam_role.this[each.value.role_key].name
   policy_arn = each.value.policy_arn
 }
+
+resource "aws_iam_policy" "dynamodb_access" {
+  for_each = local.dynamodb_access_roles
+
+  name        = "${local.roles[each.key].name}-dynamodb-access"
+  description = "DynamoDB table grants of the ${local.roles[each.key].name} Lambda execution role, from ${each.key}_role.dynamodb_access."
+  policy      = local.dynamodb_access_policy_json[each.key]
+
+  tags = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = length(local.dynamodb_access_policy_json[each.key]) <= local.managed_policy_size_limit
+      error_message = "${each.key}_role.dynamodb_access renders a ${length(local.dynamodb_access_policy_json[each.key])}-character policy, over the 6,144 characters IAM allows a managed policy. Split the role's tables, or move some of them into additional_policy_arns."
+    }
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "dynamodb_access" {
+  for_each = local.dynamodb_access_roles
+
+  role       = aws_iam_role.this[each.key].name
+  policy_arn = aws_iam_policy.dynamodb_access[each.key].arn
+}

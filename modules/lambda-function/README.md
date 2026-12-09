@@ -59,6 +59,8 @@ module "lambda_api" {
 | `kms_key_arns` | Runtime baseline: `kms:Decrypt` on these key ARNs | `[]` |
 | `kms_via_services` | `kms:ViaService` values the decrypt is conditioned on; empty leaves it unconditioned | `[]` |
 | `runtime_baseline_policy_name` | Name of the runtime baseline inline policy | `"runtime-baseline"` |
+| `dynamodb_access` | Table ARNs in three tiers, `read_write`, `read_only` and `streams`; see below | `{}` |
+| `dynamodb_access_policy_name` | Name of the inline policy `dynamodb_access` renders into | `"dynamodb-access"` |
 | `environment_variables` | Environment variables; an empty map omits the environment block | `{}` |
 | `otel_environment_variables` | Tracing and Web Adapter variables, merged over `environment_variables` | `{}` |
 | `layers` | Layer ARNs to attach in order, at most 5 | `[]` |
@@ -114,6 +116,27 @@ dynamodb_stream_event_sources = {
 }
 ```
 
+`dynamodb_access` takes table ARNs, usually `module.tables.table_arns["issues"]`, and renders one
+inline policy with a fixed action set per tier:
+
+| Tier | Statement | Actions | Resource |
+| --- | --- | --- | --- |
+| `read_write` | `ReadWriteOwnTables` | `BatchGetItem`, `BatchWriteItem`, `ConditionCheckItem`, `DeleteItem`, `DescribeTable`, `GetItem`, `PutItem`, `Query`, `Scan`, `TransactGetItems`, `TransactWriteItems`, `UpdateItem` | each table and `<table>/index/*` |
+| `read_only` | `ReadSharedTables` | `BatchGetItem`, `DescribeTable`, `GetItem`, `Query`, `Scan` | each table and `<table>/index/*` |
+| `streams` | `ReadTableStreams`, `ListStreams` | `DescribeStream`, `GetRecords`, `GetShardIterator`; `ListStreams` on `*` | `<table>/stream/*` |
+
+A table in both `read_write` and `read_only` is granted `read_write` only, and duplicates collapse.
+An index or stream ARN is rejected: the module adds `/index/*` and `/stream/*` itself. `streams` is
+for a function that reads a stream it is not the mapping target of; `dynamodb_stream_event_sources`
+already grants its own mapping's stream.
+
+```hcl
+dynamodb_access = {
+  read_write = [module.tables.table_arns["issues"]]
+  read_only  = [module.identity.table_arns["users"]]
+}
+```
+
 `code` takes exactly one of three shapes: `{ filename, source_code_hash }` for a local zip,
 `{ s3_bucket, s3_key, s3_object_version, source_code_hash }` for an object in S3, or
 `{ image_uri }` for a container image, which also needs `package_type = "Image"`.
@@ -143,6 +166,7 @@ dynamodb_stream_event_sources = {
 | `dynamodb_stream_event_source_policy_json` | Stream read policy per entry, for a consumer attaching it elsewhere |
 | `events_path` | Path the Web Adapter posts a batch to, null when no event source is wired |
 | `runtime_baseline_policy_json` | The runtime baseline policy document, null when no baseline input is set |
+| `dynamodb_access_policy_json` | The policy `dynamodb_access` renders, null when it names no table |
 
 ## Gotchas
 
@@ -249,5 +273,10 @@ dynamodb_stream_event_sources = {
   afterwards, move the mapping into a `lambda-event-source` instance with a `moved` block from
   `module.<name>.aws_lambda_event_source_mapping.dynamodb_stream["<key>"]` (or `.sqs["<key>"]`)
   before removing the entry, so the mapping is not destroyed.
+- **Replacing hand written DynamoDB statements with `dynamodb_access`.** Either hand the hand
+  written inline policy to the module with a `moved` block to
+  `module.<name>.aws_iam_role_policy.dynamodb_access[0]` and set `dynamodb_access_policy_name` to its
+  name, which plans one in place policy update, or add `dynamodb_access` in one apply and delete the
+  hand written statements in the next, so no apply leaves the role without its table grant.
 - Terraform cannot express a `depends_on` from inside a module to a resource in the caller. Put the
   `depends_on` on the module block instead when a greenfield apply needs the ordering.

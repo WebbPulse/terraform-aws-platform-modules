@@ -776,3 +776,51 @@ variable "runtime_baseline_policy_name" {
   type        = string
   default     = "runtime-baseline"
 }
+
+variable "dynamodb_access" {
+  description = <<-EOT
+    DynamoDB tables this function reads and writes, by table ARN, rendered into one inline policy on
+    the execution role named dynamodb_access_policy_name. All three lists empty, the default, creates
+    no policy, so an existing caller sees no plan change.
+
+      read_write  tables the function owns: BatchGetItem, BatchWriteItem, ConditionCheckItem,
+                  DeleteItem, DescribeTable, GetItem, PutItem, Query, Scan, TransactGetItems,
+                  TransactWriteItems and UpdateItem on the table and its indexes
+      read_only   shared tables the function only reads: BatchGetItem, DescribeTable, GetItem, Query
+                  and Scan on the table and its indexes
+      streams     tables whose stream the function reads: DescribeStream, GetRecords and
+                  GetShardIterator on <table>/stream/*, plus ListStreams, which takes no resource
+
+    Pass table ARNs, usually module.tables.table_arns["issues"]. The module adds /index/* and
+    /stream/* itself, so a new index or a re-enabled stream needs no change here. A table listed in
+    both read_write and read_only is granted read_write only, and duplicates collapse, so lists built
+    by concatenating several domains need no cleanup first.
+  EOT
+
+  type = object({
+    read_write = optional(list(string), [])
+    read_only  = optional(list(string), [])
+    streams    = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for arn in concat(var.dynamodb_access.read_write, var.dynamodb_access.read_only, var.dynamodb_access.streams) :
+      can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", arn))
+    ])
+    error_message = "Every dynamodb_access entry must be a table ARN of the form arn:aws:dynamodb:<region>:<account>:table/<name>. Pass the table itself, not an index or stream ARN: the module adds /index/* and /stream/* for you."
+  }
+}
+
+variable "dynamodb_access_policy_name" {
+  description = "Name of the inline policy dynamodb_access renders into, created only when dynamodb_access names a table. Set it to the name of a hand written policy that a moved block hands to this module, so the swap is an in place update with no gap in access."
+  type        = string
+  default     = "dynamodb-access"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]{1,128}$", var.dynamodb_access_policy_name))
+    error_message = "dynamodb_access_policy_name must be 1 to 128 letters, digits or +=,.@_- characters, which is what IAM accepts for an inline policy name."
+  }
+}

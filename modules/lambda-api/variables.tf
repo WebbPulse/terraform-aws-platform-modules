@@ -254,6 +254,13 @@ variable "api_role" {
                               the current region, so the keys decrypt only through those services.
                               Null, the default, leaves the grant unconditioned
       permissions_boundary    ARN of a permissions boundary for the role
+      dynamodb_access         DynamoDB table ARNs in three tiers, read_write, read_only and
+                              streams, rendered into a customer-managed policy
+                              <role name>-dynamodb-access attached to the role. The module adds
+                              /index/* and /stream/* itself, grants a table in both read_write and
+                              read_only as read_write, and collapses duplicates, so the union of
+                              every domain the role serves can be passed as is. All empty, the
+                              default, creates no policy
   EOT
   type = object({
     name                   = optional(string)
@@ -263,6 +270,11 @@ variable "api_role" {
     kms_key_arns           = optional(list(string), [])
     kms_via_services       = optional(list(string))
     permissions_boundary   = optional(string)
+    dynamodb_access = optional(object({
+      read_write = optional(list(string), [])
+      read_only  = optional(list(string), [])
+      streams    = optional(list(string), [])
+    }), {})
   })
   default = {}
 
@@ -275,10 +287,18 @@ variable "api_role" {
     condition     = var.api_role.kms_via_services == null || try(length(var.api_role.kms_via_services) > 0 && alltrue([for service in var.api_role.kms_via_services : can(regex("^[a-z0-9-]+$", service))]), false)
     error_message = "api_role.kms_via_services must be null or a non-empty list of service prefixes such as secretsmanager, dynamodb or s3, without the region or amazonaws.com."
   }
+
+  validation {
+    condition = alltrue([
+      for arn in concat(var.api_role.dynamodb_access.read_write, var.api_role.dynamodb_access.read_only, var.api_role.dynamodb_access.streams) :
+      can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", arn))
+    ])
+    error_message = "Every api_role.dynamodb_access entry must be a table ARN of the form arn:aws:dynamodb:<region>:<account>:table/<name>. Pass the table itself, not an index or stream ARN: the module adds /index/* and /stream/* for you."
+  }
 }
 
 variable "worker_role" {
-  description = "The role every worker shares, created when workers is not empty. Same fields as api_role; its name defaults to <name>-worker."
+  description = "The role every worker shares, created when workers is not empty. Same fields as api_role, dynamodb_access included; its name defaults to <name>-worker."
   type = object({
     name                   = optional(string)
     additional_policy_arns = optional(map(string), {})
@@ -287,6 +307,11 @@ variable "worker_role" {
     kms_key_arns           = optional(list(string), [])
     kms_via_services       = optional(list(string))
     permissions_boundary   = optional(string)
+    dynamodb_access = optional(object({
+      read_write = optional(list(string), [])
+      read_only  = optional(list(string), [])
+      streams    = optional(list(string), [])
+    }), {})
   })
   default = {}
 
@@ -298,6 +323,14 @@ variable "worker_role" {
   validation {
     condition     = var.worker_role.kms_via_services == null || try(length(var.worker_role.kms_via_services) > 0 && alltrue([for service in var.worker_role.kms_via_services : can(regex("^[a-z0-9-]+$", service))]), false)
     error_message = "worker_role.kms_via_services must be null or a non-empty list of service prefixes such as secretsmanager, dynamodb or s3, without the region or amazonaws.com."
+  }
+
+  validation {
+    condition = alltrue([
+      for arn in concat(var.worker_role.dynamodb_access.read_write, var.worker_role.dynamodb_access.read_only, var.worker_role.dynamodb_access.streams) :
+      can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", arn))
+    ])
+    error_message = "Every worker_role.dynamodb_access entry must be a table ARN of the form arn:aws:dynamodb:<region>:<account>:table/<name>. Pass the table itself, not an index or stream ARN: the module adds /index/* and /stream/* for you."
   }
 }
 

@@ -102,3 +102,8 @@ output "events_path" {
   description = "Path the Web Adapter posts a non-HTTP invocation to, which is also the path the application mounts its event route on. Null when no SQS or DynamoDB stream event source is wired, because the pass through variables are only emitted alongside a mapping."
   value       = local.any_event_source ? var.events_path : null
 }
+
+output "dynamodb_access_policy_json" {
+  description = "The policy dynamodb_access renders, for a consumer that needs the same grant on another role. Null when dynamodb_access names no table."
+  value       = local.dynamodb_access_policy_json
+}

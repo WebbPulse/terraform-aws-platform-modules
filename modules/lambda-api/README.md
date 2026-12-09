@@ -301,6 +301,25 @@ Anything else the application needs goes on the role:
 - `additional_policy_arns`: customer or AWS managed policies, keyed by a stable name. Use these
   once the application's grants approach the 10,240-character limit on a role's inline policies.
 - `inline_policies`: JSON documents keyed by policy name.
+- `dynamodb_access`: table ARNs in three tiers, rendered into a customer-managed policy
+  `<role name>-dynamodb-access` attached to the role. A managed policy keeps a monolith role's table
+  grants out of the 10,240-character inline budget; the plan fails if the document passes the 6,144
+  characters IAM allows a managed policy. It counts toward IAM's default of 10 managed policies per
+  role alongside `additional_policy_arns`.
+
+| Tier | Statement | Actions | Resource |
+| --- | --- | --- | --- |
+| `read_write` | `ReadWriteOwnTables` | `BatchGetItem`, `BatchWriteItem`, `ConditionCheckItem`, `DeleteItem`, `DescribeTable`, `GetItem`, `PutItem`, `Query`, `Scan`, `TransactGetItems`, `TransactWriteItems`, `UpdateItem` | each table and `<table>/index/*` |
+| `read_only` | `ReadSharedTables` | `BatchGetItem`, `DescribeTable`, `GetItem`, `Query`, `Scan` | each table and `<table>/index/*` |
+| `streams` | `ReadTableStreams`, `ListStreams` | `DescribeStream`, `GetRecords`, `GetShardIterator`; `ListStreams` on `*` | `<table>/stream/*` |
+
+The API role serves every domain at once, so pass the union of the domains' tables. A table one
+domain writes and another reads is granted `read_write` only, and duplicates collapse, so
+`flatten([for d in local.domains : d.tables])` needs no cleanup. A worker whose
+`lambda-event-source` mapping reads a stream needs that stream in `worker_role.dynamodb_access.streams`,
+granted in an apply before the mapping moves onto it. Moving off a hand written table policy, add
+`dynamodb_access` in one apply and drop the old policy in the next, so the role is never without
+its grant.
 
 The functions are created after every grant, so a VPC function's network permission exists before
 `CreateFunction` checks it.
@@ -530,7 +549,7 @@ entirely, or `warm_ping = false` to turn it off.
 | `snapstart` | SnapStart on the API function's published versions | `false` |
 | `lambda_permission_statement_id` | Statement id passed to http-api in `http_api_integration`; null lets http-api derive one | `null` |
 | `workers` | Map of worker functions; see the shape below | `{}` |
-| `api_role` | API role: `name`, `additional_policy_arns`, `inline_policies`, `secret_arns`, `kms_key_arns`, `kms_via_services`, `permissions_boundary` | `{}` |
+| `api_role` | API role: `name`, `additional_policy_arns`, `inline_policies`, `secret_arns`, `kms_key_arns`, `kms_via_services`, `permissions_boundary`, `dynamodb_access` | `{}` |
 | `worker_role` | Shared worker role, same fields | `{}` |
 | `tracing_mode` | `Active`, `PassThrough`, or null to omit the block; set adds the X-Ray grants | `null` |
 | `vpc_config` | `{ subnet_ids, security_group_ids }` for every function; set adds the ENI grants | `null` |
@@ -588,6 +607,8 @@ workers = map(object({
 | `workers` | Per key: `function_name`, `function_arn`, `alias_arn`, `alias_invoke_arn`, `version`, `extra_alias_arns`, `role_name`, `role_arn`, `log_group_name` |
 | `deploy_targets` | Function name to the alias names the deploy step moves |
 | `deploy_policy_json` | The deploy step's policy |
+| `dynamodb_access_policy_json` | The policy each role's `dynamodb_access` renders, keyed `api` or `worker`; a role with none is absent |
+| `dynamodb_access_policy_arns` | ARN of each role's `<role name>-dynamodb-access` managed policy, keyed the same way |
 | `warm_ping_rule_arn` | Warm ping rule ARN, null when `warm_ping` is off |
 | `warm_ping_input` | The event the warm ping sends, null when `warm_ping` is off |
 | `pruner_function_name` | Pruner function name, null when `prune_versions` is off |
