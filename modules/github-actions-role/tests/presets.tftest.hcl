@@ -45,13 +45,23 @@ run "the_lambda_preset_grants_deploy_and_defaults_invoke_to_the_same_functions" 
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 1
-    error_message = "A preset alone, with no policy_statements, must still create the inline policy."
+    condition     = length(aws_iam_role_policy.this) == 0
+    error_message = "A preset alone, with no policy_statements, must create no inline policy: preset statements live in their own managed policy."
+  }
+
+  assert {
+    condition     = keys(aws_iam_policy.this) == ["lambda_image_deploy"] && aws_iam_policy.this["lambda_image_deploy"].name == "example-staging-github-actions-deploy-lambda-image-deploy"
+    error_message = "The Lambda preset must render into one managed policy named after the role and the preset."
+  }
+
+  assert {
+    condition     = keys(aws_iam_role_policy_attachment.this) == ["lambda_image_deploy"] && aws_iam_role_policy_attachment.this["lambda_image_deploy"].role == "example-staging-github-actions-deploy"
+    error_message = "The preset's managed policy must be attached to the deploy role."
   }
 
   assert {
     condition = anytrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["lambda_image_deploy"].policy).Statement :
       s.Sid == "LambdaImageDeploy" && contains(s.Action, "lambda:UpdateFunctionCode") && contains(s.Action, "lambda:GetFunctionCodeSigningConfig") && s.Resource == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
     ])
     error_message = "The Lambda preset must grant the image deploy actions on exactly the given functions."
@@ -59,7 +69,7 @@ run "the_lambda_preset_grants_deploy_and_defaults_invoke_to_the_same_functions" 
 
   assert {
     condition = anytrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["lambda_image_deploy"].policy).Statement :
       s.Sid == "LambdaSmokeInvoke" && s.Action == "lambda:InvokeFunction" && s.Resource == "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"
     ])
     error_message = "With invoke_function_arns null the smoke invoke grant must cover the deployed functions."
@@ -77,7 +87,7 @@ run "an_empty_invoke_list_drops_the_invoke_statement" {
   }
 
   assert {
-    condition     = length(jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement) == 1
+    condition     = length(jsondecode(aws_iam_policy.this["lambda_image_deploy"].policy).Statement) == 1
     error_message = "An empty invoke_function_arns must grant no lambda:InvokeFunction at all."
   }
 }
@@ -95,7 +105,7 @@ run "the_zip_preset_grants_exactly_the_alias_deploy_actions_on_each_function_and
   }
 
   assert {
-    condition = jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement == [
+    condition = jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement == [
       {
         Sid    = "LambdaZipDeploy"
         Effect = "Allow"
@@ -136,6 +146,11 @@ run "the_zip_preset_defaults_to_adding_nothing" {
     condition     = jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement == [{ Effect = "Allow", Action = "codeartifact:GetAuthorizationToken", Resource = "*", Sid = "CodeArtifactToken" }]
     error_message = "With lambda_zip_deploy unset the inline policy must be exactly the rendered policy_statements, so an existing caller plans no change."
   }
+
+  assert {
+    condition     = length(aws_iam_policy.this) == 0 && length(aws_iam_role_policy_attachment.this) == 0
+    error_message = "With every preset null and no managed_statements the module must create and attach no managed policy."
+  }
 }
 
 run "no_statements_and_no_presets_still_create_no_policy" {
@@ -144,6 +159,11 @@ run "no_statements_and_no_presets_still_create_no_policy" {
   assert {
     condition     = length(aws_iam_role_policy.this) == 0
     error_message = "With every preset null and no policy_statements the module must create no inline policy, exactly as before the zip preset existed."
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.this) == 0
+    error_message = "With every preset null the module must create no managed policy."
   }
 }
 
@@ -171,25 +191,6 @@ run "an_empty_zip_function_list_is_rejected" {
   expect_failures = [var.lambda_zip_deploy]
 }
 
-run "a_hand_written_lambda_zip_deploy_sid_is_rejected" {
-  command = plan
-
-  variables {
-    policy_statements = [
-      {
-        sid       = "LambdaZipDeploy"
-        actions   = ["lambda:UpdateAlias"]
-        resources = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*"]
-      },
-    ]
-    lambda_zip_deploy = {
-      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
-    }
-  }
-
-  expect_failures = [aws_iam_role_policy.this]
-}
-
 run "the_ecr_preset_grants_auth_push_and_pull_without_set_repository_policy" {
   command = plan
 
@@ -201,13 +202,13 @@ run "the_ecr_preset_grants_auth_push_and_pull_without_set_repository_policy" {
   }
 
   assert {
-    condition     = [for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement : s.Sid] == ["EcrAuth", "EcrPush", "EcrPull"]
+    condition     = [for s in jsondecode(aws_iam_policy.this["ecr_push"].policy).Statement : s.Sid] == ["EcrAuth", "EcrPush", "EcrPull"]
     error_message = "The ECR preset must add the auth, push and pull statements in that order."
   }
 
   assert {
     condition = alltrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["ecr_push"].policy).Statement :
       s.Sid != "EcrAuth" || (s.Action == "ecr:GetAuthorizationToken" && s.Resource == "*")
     ])
     error_message = "ecr:GetAuthorizationToken has no resource-level permissions, so it must be granted on *."
@@ -215,7 +216,7 @@ run "the_ecr_preset_grants_auth_push_and_pull_without_set_repository_policy" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["ecr_push"].policy).Statement :
       s.Sid != "EcrPush" || (contains(s.Action, "ecr:PutImage") && !contains(s.Action, "ecr:SetRepositoryPolicy"))
     ])
     error_message = "The push statement must grant ecr:PutImage and must not grant ecr:SetRepositoryPolicy, which lets the role rewrite who can pull."
@@ -223,7 +224,7 @@ run "the_ecr_preset_grants_auth_push_and_pull_without_set_repository_policy" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["ecr_push"].policy).Statement :
       s.Sid != "EcrPull" || (!contains(s.Action, "ecr:PutImage") && s.Resource == "arn:aws:ecr:us-west-2:432410731887:repository/webbpulse/python-lambda-base")
     ])
     error_message = "The pull statement must be read only and name the pull repositories alone."
@@ -242,7 +243,7 @@ run "the_spa_preset_grants_the_bucket_its_objects_and_the_invalidation" {
 
   assert {
     condition = anytrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["spa_deploy"].policy).Statement :
       s.Sid == "SpaSync" && s.Resource == ["arn:aws:s3:::example-staging-frontend", "arn:aws:s3:::example-staging-frontend/*"] && contains(s.Action, "s3:DeleteObject")
     ])
     error_message = "The SPA preset must grant the sync actions on the bucket and every object in it, since ListBucket is a bucket action and the object actions need the /* form."
@@ -250,14 +251,14 @@ run "the_spa_preset_grants_the_bucket_its_objects_and_the_invalidation" {
 
   assert {
     condition = anytrue([
-      for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement :
+      for s in jsondecode(aws_iam_policy.this["spa_deploy"].policy).Statement :
       s.Sid == "SpaInvalidate" && s.Resource == "arn:aws:cloudfront::123456789012:distribution/E1ABCDEFGHIJKL"
     ])
     error_message = "The SPA preset must grant the invalidation on the given distribution."
   }
 }
 
-run "presets_append_after_hand_written_statements" {
+run "presets_leave_the_inline_policy_to_hand_written_statements" {
   command = plan
 
   variables {
@@ -274,28 +275,36 @@ run "presets_append_after_hand_written_statements" {
   }
 
   assert {
-    condition     = [for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement : s.Sid] == ["CodeArtifactToken", "SpaSync"]
-    error_message = "Preset statements must follow policy_statements in the one inline policy, and an empty distribution_arns must add no invalidation statement."
+    condition     = [for s in jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement : s.Sid] == ["CodeArtifactToken"]
+    error_message = "The inline policy must carry policy_statements alone; preset statements belong in their managed policy."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.this["spa_deploy"].policy).Statement : s.Sid] == ["SpaSync"]
+    error_message = "An empty distribution_arns must add no invalidation statement to the SPA preset's managed policy."
   }
 }
 
-run "a_hand_written_sid_that_collides_with_a_preset_is_rejected" {
+run "a_hand_written_sid_matching_a_preset_sid_is_accepted" {
   command = plan
 
   variables {
     policy_statements = [
       {
-        sid       = "EcrAuth"
-        actions   = ["ecr:GetAuthorizationToken"]
-        resources = ["*"]
+        sid       = "LambdaZipDeploy"
+        actions   = ["lambda:UpdateAlias"]
+        resources = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-other:*"]
       },
     ]
-    ecr_push = {
-      repository_arns = ["arn:aws:ecr:us-west-2:123456789012:repository/example-staging/api"]
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
     }
   }
 
-  expect_failures = [aws_iam_role_policy.this]
+  assert {
+    condition     = jsondecode(one(aws_iam_role_policy.this[*].policy)).Statement[0].Sid == "LambdaZipDeploy" && jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement[0].Sid == "LambdaZipDeploy"
+    error_message = "Sids only need to be unique within one policy document, and the preset now lives in its own document, so a matching hand written sid must plan."
+  }
 }
 
 run "a_qualified_function_arn_is_rejected" {

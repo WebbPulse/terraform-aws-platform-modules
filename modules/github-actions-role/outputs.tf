@@ -12,3 +12,8 @@ output "oidc_provider_arn" {
   description = "ARN of the token.actions.githubusercontent.com OIDC provider the role trusts, whether created here or passed in."
   value       = local.oidc_provider_arn
 }
+
+output "managed_policy_arns" {
+  description = "ARNs of the managed policies this module creates and attaches, keyed by preset name (lambda_image_deploy, lambda_zip_deploy, ecr_push, spa_deploy) or managed_statements. Only enabled ones appear."
+  value       = { for key, policy in aws_iam_policy.this : key => policy.arn }
+}
