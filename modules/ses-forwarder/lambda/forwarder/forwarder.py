@@ -1,0 +1,794 @@
+"""Forward mail received by SES to external mailboxes such as Gmail.
+
+SES receiving writes the raw message to S3 and then invokes this function. The
+function drops anything SES judged spam, a virus or a DMARC failure, maps each
+receipt recipient to its destinations through a routing document read from SSM,
+rewrites the headers so the forward is sent from a verified address on the
+forwarding domain, and sends it with SES v2 raw content.
+
+The header rewrite is a Python port of `processMessage` from
+arithmetric/aws-lambda-ses-forwarder (MIT licensed, Copyright (c) 2015 Joe Turgeon):
+only the header block is rewritten, and the body bytes are passed through
+untouched, so multipart structure and attachments are never re-encoded.
+"""
+
+import dataclasses
+import email.headerregistry
+import email.message
+import email.parser
+import email.policy
+import email.utils
+import functools
+import json
+import logging
+import os
+import re
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Literal, NotRequired, Protocol, Self, TypedDict, Unpack, runtime_checkable
+
+logger: logging.Logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+type VerdictName = Literal["spamVerdict", "virusVerdict", "dmarcVerdict"]
+type Outcome = Literal["dropped", "unrouted", "forwarded", "too_large"]
+
+VERDICTS: tuple[VerdictName, ...] = ("spamVerdict", "virusVerdict", "dmarcVerdict")
+DROPPED_HEADERS: frozenset[str] = frozenset({"from", "return-path", "sender", "message-id", "dkim-signature"})
+SES_V2_MAX_MESSAGE_BYTES: int = 40 * 1024 * 1024
+MAX_DESTINATIONS_PER_SEND: int = 50
+ADDRESS_RE: re.Pattern[str] = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class Verdict(TypedDict):
+    """One SES receipt verdict."""
+
+    status: str
+
+
+class Receipt(TypedDict, total=False):
+    """The `receipt` object of an SES event record, as far as the forwarder reads it."""
+
+    recipients: list[str]
+    spamVerdict: Verdict
+    virusVerdict: Verdict
+    spfVerdict: Verdict
+    dkimVerdict: Verdict
+    dmarcVerdict: Verdict
+    action: dict[str, str]
+
+
+class Mail(TypedDict):
+    """The `mail` object of an SES event record, as far as the forwarder reads it."""
+
+    messageId: str
+    source: NotRequired[str]
+    destination: NotRequired[list[str]]
+
+
+class SesRecord(TypedDict):
+    """The `ses` object of one event record."""
+
+    mail: Mail
+    receipt: Receipt
+
+
+class EventRecord(TypedDict):
+    """One record of the event SES delivers to a receipt rule's Lambda action."""
+
+    eventSource: NotRequired[str]
+    eventVersion: NotRequired[str]
+    ses: SesRecord
+
+
+class SesEvent(TypedDict):
+    """The event SES delivers to a receipt rule's Lambda action."""
+
+    Records: list[EventRecord]
+
+
+class ForwardResult(TypedDict):
+    """What `forward` returns: the receipt rule disposition plus the outcome for tests and logs."""
+
+    disposition: Literal["CONTINUE"]
+    outcome: Outcome
+    failed: NotRequired[list[str]]
+    ses_message_ids: NotRequired[list[str]]
+
+
+class StreamingBody(Protocol):
+    """The readable body of an S3 object."""
+
+    def read(self, amt: int | None = None, /) -> bytes:
+        """Read up to `amt` bytes, or everything when `amt` is None.
+
+        Args:
+            amt: Most bytes to read.
+
+        Returns:
+            The bytes read, empty at the end of the stream.
+        """
+        ...
+
+
+class GetObjectOutput(TypedDict):
+    """The parts of an S3 GetObject response the forwarder reads."""
+
+    Body: StreamingBody
+    ContentLength: NotRequired[int]
+
+
+@runtime_checkable
+class S3Client(Protocol):
+    """The S3 operations the forwarder uses."""
+
+    def get_object(self, *, Bucket: str, Key: str) -> GetObjectOutput:
+        """Read one object.
+
+        Args:
+            Bucket: Bucket name.
+            Key: Object key.
+
+        Returns:
+            The object's body and length.
+        """
+        ...
+
+
+class SsmParameter(TypedDict):
+    """The parameter object of an SSM GetParameter response."""
+
+    Value: str
+
+
+class GetParameterOutput(TypedDict):
+    """The parts of an SSM GetParameter response the forwarder reads."""
+
+    Parameter: SsmParameter
+
+
+@runtime_checkable
+class SsmClient(Protocol):
+    """The SSM operations the forwarder uses."""
+
+    def get_parameter(self, *, Name: str) -> GetParameterOutput:
+        """Read one parameter.
+
+        Args:
+            Name: Parameter name.
+
+        Returns:
+            The parameter and its value.
+        """
+        ...
+
+
+class Destination(TypedDict):
+    """The SES v2 SendEmail destination."""
+
+    ToAddresses: list[str]
+
+
+class RawMessage(TypedDict):
+    """SES v2 raw message content."""
+
+    Data: bytes
+
+
+class RawContent(TypedDict):
+    """SES v2 SendEmail content carrying a raw message."""
+
+    Raw: RawMessage
+
+
+class SendEmailRequest(TypedDict):
+    """An SES v2 SendEmail request for raw content."""
+
+    Destination: Destination
+    Content: RawContent
+    ConfigurationSetName: NotRequired[str]
+
+
+class SendEmailOutput(TypedDict):
+    """The parts of an SES v2 SendEmail response the forwarder reads."""
+
+    MessageId: str
+
+
+@runtime_checkable
+class SesClient(Protocol):
+    """The SES v2 operations the forwarder uses."""
+
+    def send_email(self, **request: Unpack[SendEmailRequest]) -> SendEmailOutput:
+        """Send one message.
+
+        Args:
+            **request: The SendEmail request.
+
+        Returns:
+            The SES message id.
+        """
+        ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Clients:
+    """The AWS clients one container reuses across invocations.
+
+    Attributes:
+        s3: S3 client.
+        ses: SES v2 client.
+        ssm: SSM client.
+    """
+
+    s3: S3Client
+    ses: SesClient
+    ssm: SsmClient
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    """Runtime settings read from the function environment.
+
+    Attributes:
+        bucket: Bucket the SES receipt rule's S3 action writes raw messages to.
+        prefix: Object key prefix the S3 action writes under; the key is prefix plus message id.
+        routes_parameter: Name of the SSM parameter holding the routing document.
+        from_address: Verified address on the forwarding domain every forward is sent from.
+        from_label: Text appended to the original sender's name, as in `Jane via <label>`.
+        configuration_set: SES configuration set to send through, or None.
+        max_message_bytes: Largest rewritten message that is forwarded whole.
+        routes_ttl_seconds: How long a container reuses the routing document it read.
+    """
+
+    bucket: str
+    prefix: str
+    routes_parameter: str
+    from_address: str
+    from_label: str
+    configuration_set: str | None = None
+    max_message_bytes: int = SES_V2_MAX_MESSAGE_BYTES
+    routes_ttl_seconds: int = 60
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
+        """Build the configuration from environment variables.
+
+        Args:
+            environ: Mapping to read from; defaults to `os.environ`.
+
+        Returns:
+            The populated `Config`.
+
+        Raises:
+            KeyError: A required variable is missing.
+        """
+        env = os.environ if environ is None else environ
+        return cls(
+            bucket=env["MAIL_BUCKET"],
+            prefix=env.get("MAIL_PREFIX", ""),
+            routes_parameter=env["ROUTES_PARAMETER"],
+            from_address=env["FROM_ADDRESS"],
+            from_label=env["FROM_LABEL"],
+            configuration_set=env.get("CONFIGURATION_SET_NAME") or None,
+            max_message_bytes=int(env.get("MAX_MESSAGE_BYTES", SES_V2_MAX_MESSAGE_BYTES)),
+            routes_ttl_seconds=int(env.get("ROUTES_TTL_SECONDS", "60")),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class Routing:
+    """The routing document: per address or catch-all domain destinations, plus a default.
+
+    Attributes:
+        routes: Lowercased address (`tyler@example.com`) or domain (`@example.com`) to destinations.
+        default: Destinations for a recipient no route matches; empty drops it.
+    """
+
+    routes: dict[str, tuple[str, ...]]
+    default: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, text: str) -> Self:
+        """Parse and validate the JSON routing document.
+
+        Args:
+            text: JSON of the form `{"routes": {key: [address, ...]}, "default": [address, ...]}`.
+
+        Returns:
+            The validated `Routing`.
+
+        Raises:
+            ValueError: The document is not valid JSON or does not have the expected shape.
+        """
+        document: object = json.loads(text)
+        if not isinstance(document, dict):
+            raise ValueError("routing document must be a JSON object")
+        raw_routes: object = document.get("routes", {})
+        raw_default: object = document.get("default", [])
+        if not isinstance(raw_routes, dict):
+            raise ValueError("routes must be an object of address or @domain to a list of addresses")
+        routes: dict[str, tuple[str, ...]] = {}
+        for key, destinations in raw_routes.items():
+            if not isinstance(key, str) or "@" not in key:
+                raise ValueError(f"route key {key!r} must be an address or an @domain")
+            routes[key.strip().lower()] = _validated_destinations(destinations, f"routes[{key!r}]")
+        return cls(routes=routes, default=_validated_destinations(raw_default, "default"))
+
+    def destinations_for(self, recipient: str) -> tuple[str, ...]:
+        """Destinations for one recipient: the exact address, then its domain, then the default.
+
+        Args:
+            recipient: The address SES received the message for.
+
+        Returns:
+            A tuple of destination addresses, possibly empty.
+        """
+        address = recipient.strip().lower()
+        if address in self.routes:
+            return self.routes[address]
+        domain = "@" + address.rpartition("@")[2]
+        if domain in self.routes:
+            return self.routes[domain]
+        return self.default
+
+
+def _validated_destinations(value: object, where: str) -> tuple[str, ...]:
+    """Check that a destination list is a list of plausible addresses.
+
+    Args:
+        value: The decoded JSON value.
+        where: Location used in the error message.
+
+    Returns:
+        The addresses as a tuple, in order.
+
+    Raises:
+        ValueError: The value is not a list of addresses.
+    """
+    if not isinstance(value, list):
+        raise ValueError(f"{where} must be a list of email addresses")
+    addresses = tuple(item for item in value if isinstance(item, str) and ADDRESS_RE.match(item))
+    if len(addresses) != len(value):
+        raise ValueError(f"{where} must be a list of email addresses")
+    return addresses
+
+
+class RoutingCache:
+    """Per-container cache of the routing document, refreshed after a TTL."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Create an empty cache.
+
+        Args:
+            clock: Monotonic time source, replaceable in tests.
+        """
+        self._clock: Callable[[], float] = clock
+        self._value: Routing | None = None
+        self._name: str | None = None
+        self._expires: float = 0.0
+
+    def get(self, ssm: SsmClient, name: str, ttl_seconds: int) -> Routing:
+        """Return the routing document, reading SSM when the cached copy is stale.
+
+        Args:
+            ssm: An SSM client.
+            name: Parameter name.
+            ttl_seconds: How long a read stays fresh.
+
+        Returns:
+            The parsed `Routing`.
+
+        Raises:
+            ValueError: The parameter value is not a valid routing document.
+        """
+        now = self._clock()
+        if self._value is not None and self._name == name and now < self._expires:
+            return self._value
+        response = ssm.get_parameter(Name=name)
+        value = Routing.parse(response["Parameter"]["Value"])
+        self._value = value
+        self._name = name
+        self._expires = now + ttl_seconds
+        return value
+
+
+def failed_verdicts(receipt: Receipt) -> list[str]:
+    """Names of the spam, virus and DMARC verdicts whose status is FAIL.
+
+    Args:
+        receipt: The `receipt` object of the SES event record.
+
+    Returns:
+        A list of verdict names, empty when the message may be forwarded.
+    """
+    failed: list[str] = []
+    for name in VERDICTS:
+        verdict = receipt.get(name)
+        if verdict is not None and verdict.get("status", "").upper() == "FAIL":
+            failed.append(name)
+    return failed
+
+
+def resolve_destinations(recipients: Iterable[str], routing: Routing, excluded: Iterable[str]) -> list[str]:
+    """Union of the destinations of every recipient, de-duplicated in order.
+
+    Args:
+        recipients: Addresses from the receipt.
+        routing: The `Routing` in force.
+        excluded: Addresses never forwarded to, compared case-insensitively, which stops loops.
+
+    Returns:
+        A list of destination addresses.
+    """
+    blocked = {address.lower() for address in excluded}
+    seen: set[str] = set()
+    result: list[str] = []
+    for recipient in recipients:
+        for destination in routing.destinations_for(recipient):
+            key = destination.lower()
+            if key in blocked or key in seen:
+                continue
+            seen.add(key)
+            result.append(destination)
+    return result
+
+
+def split_message(raw: bytes) -> tuple[bytes, bytes]:
+    """Split a raw message into its header block and the remainder.
+
+    Args:
+        raw: The message bytes.
+
+    Returns:
+        A tuple of the header block, ending in its last line ending, and the rest, which starts
+        with the blank line separating headers from body; the rest is empty for a header-only message.
+    """
+    candidates = [(raw.find(sep), sep) for sep in (b"\r\n\r\n", b"\n\n") if raw.find(sep) != -1]
+    if not candidates:
+        return raw, b""
+    position, separator = min(candidates)
+    cut = position + len(separator) // 2
+    return raw[:cut], raw[cut:]
+
+
+def header_fields(header_block: bytes) -> list[bytes]:
+    """Split a header block into fields, keeping folded continuation lines with their field.
+
+    Args:
+        header_block: The header bytes from `split_message`.
+
+    Returns:
+        A list of raw field byte strings, each with its own line endings.
+    """
+    fields: list[bytes] = []
+    for line in header_block.splitlines(keepends=True):
+        if fields and line[:1] in (b" ", b"\t"):
+            fields[-1] += line
+        else:
+            fields.append(line)
+    return fields
+
+
+def field_name(field: bytes) -> str:
+    """Lowercased name of a raw header field.
+
+    Args:
+        field: One raw field from `header_fields`.
+
+    Returns:
+        The name before the colon, lowercased, or an empty string when there is no colon.
+    """
+    name, colon, _ = field.partition(b":")
+    return name.strip().decode("ascii", "replace").lower() if colon else ""
+
+
+def field_value(field: bytes) -> bytes:
+    """Raw value of a header field, with its trailing line ending removed.
+
+    Args:
+        field: One raw field from `header_fields`.
+
+    Returns:
+        The bytes after the colon, folding kept, leading space stripped.
+    """
+    return field.partition(b":")[2].lstrip(b" \t").rstrip(b"\r\n")
+
+
+def original_sender(header_block: bytes) -> tuple[str, str]:
+    """Display name and address of the message's From, decoded.
+
+    Args:
+        header_block: The header bytes from `split_message`.
+
+    Returns:
+        A tuple of display name and address; either is empty when it could not be read.
+    """
+    parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(header_block + b"\n")
+    addresses: tuple[email.headerregistry.Address, ...] = ()
+    try:
+        header: object = parsed["From"]
+        if isinstance(header, email.headerregistry.AddressHeader):
+            addresses = header.addresses
+    except (IndexError, ValueError):
+        addresses = ()
+    if not addresses:
+        return "", ""
+    first = addresses[0]
+    return first.display_name or "", first.addr_spec or ""
+
+
+def format_from(display_name: str, address: str) -> str:
+    """Format a From header value, quoting the name and RFC 2047 encoding it when it is not ASCII.
+
+    Args:
+        display_name: The decoded display name.
+        address: The address.
+
+    Returns:
+        The header value as a string.
+    """
+    if display_name.isascii():
+        escaped = display_name.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}" <{address}>'
+    return email.utils.formataddr((display_name, address), charset="utf-8")
+
+
+def forwarded_display_name(name: str, address: str, label: str) -> str:
+    """The display name a forward is sent under: the original sender's, then `via <label>`.
+
+    Args:
+        name: The original display name, possibly empty.
+        address: The original address, used when there is no display name.
+        label: The forwarding label.
+
+    Returns:
+        The new display name.
+    """
+    who = " ".join((name or address or "Unknown sender").split())
+    return f"{who} via {label}"
+
+
+def rewrite(raw: bytes, from_address: str, from_label: str) -> bytes:
+    """Rewrite a received message's headers so the forward passes SPF and DMARC.
+
+    From becomes `"<original name> via <label>" <from_address>`; the original From becomes
+    Reply-To unless the message already has one; Return-Path, Sender, Message-ID and every
+    DKIM-Signature are removed. The body is passed through byte for byte.
+
+    Args:
+        raw: The received message bytes.
+        from_address: Verified forwarding address.
+        from_label: Label appended to the sender's name.
+
+    Returns:
+        The rewritten message bytes.
+    """
+    header_block, rest = split_message(raw)
+    newline = b"\r\n" if b"\r\n" in header_block else b"\n"
+    fields = header_fields(header_block)
+    names = [field_name(field) for field in fields]
+
+    original_from = next((field_value(f) for f, n in zip(fields, names) if n == "from"), b"")
+    has_reply_to = "reply-to" in names
+    name, address = original_sender(header_block)
+
+    kept = [field for field, n in zip(fields, names) if n not in DROPPED_HEADERS]
+    if kept and not kept[-1].endswith(b"\n"):
+        kept[-1] += newline
+    new_from = format_from(forwarded_display_name(name, address, from_label), from_address)
+    kept.append(b"From: " + new_from.encode("utf-8") + newline)
+    if original_from and not has_reply_to:
+        kept.append(b"Reply-To: " + original_from + newline)
+
+    if not rest:
+        rest = newline
+    return b"".join(kept) + rest
+
+
+def too_large_notice(
+    raw_header_block: bytes,
+    size: int,
+    limit: int,
+    location: str,
+    from_address: str,
+    from_label: str,
+    recipients: Sequence[str],
+) -> bytes:
+    """A short message sent in place of a forward that exceeds the size limit.
+
+    Args:
+        raw_header_block: Header bytes of the original message, used for its From, Subject and Date.
+        size: Size of the message in bytes.
+        limit: The limit it exceeded.
+        location: `s3://bucket/key` of the stored original.
+        from_address: Verified forwarding address.
+        from_label: Label appended to the sender's name.
+        recipients: Addresses the original was received for.
+
+    Returns:
+        The notice as raw message bytes.
+    """
+    original = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw_header_block + b"\n")
+    subject = str(original.get("Subject", "") or "(no subject)")
+    sender_raw = str(original.get("From", "") or "")
+    name, address = original_sender(raw_header_block)
+
+    notice = email.message.EmailMessage()
+    notice["From"] = format_from(forwarded_display_name(name, address, from_label), from_address)
+    if sender_raw:
+        notice["Reply-To"] = sender_raw
+    notice["To"] = ", ".join(recipients)
+    notice["Subject"] = f"[Too large to forward] {subject}"
+    notice["Date"] = email.utils.formatdate(localtime=False)
+    notice.set_content(
+        "A message was received but is too large to forward.\n\n"
+        f"From: {sender_raw or '(unknown)'}\n"
+        f"To: {', '.join(recipients)}\n"
+        f"Subject: {subject}\n"
+        f"Date: {original.get('Date', '(unknown)')}\n"
+        f"Size: {size} bytes (limit {limit})\n\n"
+        f"The original is stored at {location}.\n"
+    )
+    return notice.as_bytes(policy=email.policy.SMTP)
+
+
+def send(ses: SesClient, raw: bytes, destinations: Sequence[str], configuration_set: str | None) -> list[str]:
+    """Send raw message bytes to the destinations, at most 50 per call.
+
+    Args:
+        ses: An SES v2 client.
+        raw: The message bytes.
+        destinations: Destination addresses.
+        configuration_set: Configuration set name, or None.
+
+    Returns:
+        The SES message ids, one per call.
+    """
+    message_ids: list[str] = []
+    for start in range(0, len(destinations), MAX_DESTINATIONS_PER_SEND):
+        request: SendEmailRequest = {
+            "Destination": {"ToAddresses": list(destinations[start : start + MAX_DESTINATIONS_PER_SEND])},
+            "Content": {"Raw": {"Data": raw}},
+        }
+        if configuration_set:
+            request["ConfigurationSetName"] = configuration_set
+        message_ids.append(ses.send_email(**request)["MessageId"])
+    return message_ids
+
+
+def log(event: str, **fields: object) -> None:
+    """Write one JSON log line.
+
+    Args:
+        event: Short event name, for metric filters.
+        **fields: Additional fields.
+    """
+    logger.info(json.dumps({"event": event, **fields}, default=str))
+
+
+def forward(event: SesEvent, config: Config, s3: S3Client, ses: SesClient, ssm: SsmClient, cache: RoutingCache) -> ForwardResult:
+    """Process one SES receipt event.
+
+    Args:
+        event: The Lambda event SES delivered.
+        config: The `Config` in force.
+        s3: An S3 client.
+        ses: An SES v2 client.
+        ssm: An SSM client.
+        cache: The `RoutingCache` for this container.
+
+    Returns:
+        A dict with a `disposition` of `CONTINUE`, plus the `outcome` for tests and logs.
+    """
+    record = event["Records"][0]["ses"]
+    mail = record["mail"]
+    receipt = record["receipt"]
+    message_id = mail["messageId"]
+    recipients: list[str] = list(receipt.get("recipients") or mail.get("destination") or [])
+    source = mail.get("source", "")
+
+    failed = failed_verdicts(receipt)
+    if failed:
+        log("forward_dropped", message_id=message_id, source=source, recipients=recipients, failed=failed)
+        return {"disposition": "CONTINUE", "outcome": "dropped", "failed": failed}
+
+    routing = cache.get(ssm, config.routes_parameter, config.routes_ttl_seconds)
+    destinations = resolve_destinations(recipients, routing, excluded=[config.from_address, *recipients])
+    if not destinations:
+        log("forward_unrouted", message_id=message_id, source=source, recipients=recipients)
+        return {"disposition": "CONTINUE", "outcome": "unrouted"}
+
+    key = f"{config.prefix}{message_id}"
+    location = f"s3://{config.bucket}/{key}"
+    obj = s3.get_object(Bucket=config.bucket, Key=key)
+    size = int(obj.get("ContentLength") or 0)
+
+    if size > config.max_message_bytes:
+        header_block = _read_header_block(obj["Body"])
+    else:
+        raw = obj["Body"].read()
+        message = rewrite(raw, config.from_address, config.from_label)
+        size = len(message)
+        if size <= config.max_message_bytes:
+            ids = send(ses, message, destinations, config.configuration_set)
+            log("forward_sent", message_id=message_id, recipients=recipients, destinations=len(destinations), size=size, ses_message_ids=ids)
+            return {"disposition": "CONTINUE", "outcome": "forwarded", "ses_message_ids": ids}
+        header_block = split_message(raw)[0]
+
+    notice = too_large_notice(header_block, size, config.max_message_bytes, location, config.from_address, config.from_label, recipients)
+    ids = send(ses, notice, destinations, config.configuration_set)
+    log("forward_too_large", message_id=message_id, recipients=recipients, size=size, limit=config.max_message_bytes, location=location, ses_message_ids=ids)
+    return {"disposition": "CONTINUE", "outcome": "too_large", "ses_message_ids": ids}
+
+
+def _read_header_block(body: StreamingBody, limit: int = 1024 * 1024) -> bytes:
+    """Read only as much of a streamed body as holds its header block.
+
+    Args:
+        body: A streaming body with `read(amount)`.
+        limit: Most bytes to read looking for the end of the headers.
+
+    Returns:
+        The header block bytes.
+    """
+    buffer = b""
+    while len(buffer) < limit:
+        chunk = body.read(64 * 1024)
+        if not chunk:
+            break
+        buffer += chunk
+        if b"\r\n\r\n" in buffer or b"\n\n" in buffer:
+            break
+    return split_message(buffer)[0]
+
+
+_cache: RoutingCache = RoutingCache()
+
+
+def _require[T](client: object, kind: type[T]) -> T:
+    """Check that a client offers the operations the forwarder calls.
+
+    Args:
+        client: The client to check.
+        kind: The protocol it must satisfy.
+
+    Returns:
+        The client, narrowed to the protocol.
+
+    Raises:
+        TypeError: The client lacks one of the operations.
+    """
+    if not isinstance(client, kind):
+        raise TypeError(f"{type(client).__name__} does not provide {kind.__name__}")
+    return client
+
+
+@functools.cache
+def _clients() -> Clients:
+    """The boto3 clients, created once per container and reused across invocations.
+
+    Returns:
+        The S3, SES v2 and SSM clients.
+    """
+    import boto3
+
+    return Clients(
+        s3=_require(boto3.client("s3"), S3Client),
+        ses=_require(boto3.client("sesv2"), SesClient),
+        ssm=_require(boto3.client("ssm"), SsmClient),
+    )
+
+
+def handler(event: SesEvent, context: object) -> ForwardResult:
+    """Lambda entry point for the SES receipt rule's Lambda action.
+
+    Args:
+        event: The SES event.
+        context: The Lambda context, unused.
+
+    Returns:
+        The result of `forward`.
+    """
+    clients = _clients()
+    return forward(event, Config.from_env(), clients.s3, clients.ses, clients.ssm, _cache)

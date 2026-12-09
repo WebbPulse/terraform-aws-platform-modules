@@ -1,0 +1,21 @@
+Return-Path: <bounce+abc@mailer.example.org>
+Received: from mail.example.org (mail.example.org [192.0.2.10])
+	by inbound-smtp.us-west-2.amazonaws.com with SMTP id abc123
+	for tyler@webbpulse.com; Tue, 08 Dec 2026 10:00:00 +0000
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=s1;
+	h=from:to:subject:date; bh=AAAA; b=BBBB
+	CCCC
+DKIM-Signature: v=1; a=rsa-sha256; d=mailer.example.org; s=s2; b=DDDD
+From: Jane Doe <jane@example.org>
+Sender: robot@mailer.example.org
+To: tyler@webbpulse.com
+Subject: Lunch on Friday?
+Date: Tue, 08 Dec 2026 10:00:00 +0000
+Message-ID: <original-1@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Are you free for lunch on Friday?
+
+From: this line is in the body and must not be touched
+Message-ID: neither is this one

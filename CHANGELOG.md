@@ -26,6 +26,29 @@ named authorizer instead. `identity_jwt_route_keys` keeps its meaning and shape.
 `lambda_authorizer_ids` and `route_authorizers`. A new check warns when an entry declares
 `identity_sources` and `cors_configuration` is null, because preflights would then 401 (PLAT-127).
 
+### `ses-forwarder`: new module, the SES inbound mail forwarder
+
+A new module shipping a Python 3.13 arm64 Lambda that an SES receipt rule invokes after its S3
+action. It drops a message whose spam, virus or DMARC verdict is `FAIL`, reads the raw message
+from `<mail_object_prefix><messageId>`, maps each recipient by exact address, then `@domain`, then
+a default, through a JSON routing document in an SSM `String` parameter that Terraform seeds from
+`routes` and `default_destinations` and then leaves to the operator (`ignore_changes`, cached per
+container for `routes_cache_seconds`), rewrites From to `"<sender name> via <from_label>"
+<from_address>` with the original From as Reply-To unless one exists, strips Return-Path, Sender,
+Message-ID and DKIM-Signature, and sends through SES v2 raw content with an optional configuration
+set. A message over `max_message_bytes` (at most 40 MiB) is replaced by a notice naming its S3
+location. The role is limited to its own log group, `s3:GetObject` under the prefix,
+`ssm:GetParameter` on the routing parameter and `ses:SendRawEmail` on the forwarding identity and
+configuration set; SES may invoke the function only from this account, optionally one rule. The
+header rewrite is ported from arithmetric/aws-lambda-ses-forwarder (MIT). **No plan change** for
+existing consumers.
+
+### CI: module pytest suites
+
+The resolver gains a `python` output, true when `ses-forwarder` is affected, and a `python-tests`
+job runs that module's pytest suite on Python 3.13, the same way `node-tests` runs the
+`staging-access-gate` suite. `all-checks-passed` now also waits on it.
+
 ## 2.46.0
 
 Targets 2.46.0.
