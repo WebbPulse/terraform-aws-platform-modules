@@ -31,3 +31,12 @@ resource "aws_ssm_parameter" "origin_verify" {
   value       = random_password.origin_verify.result
   tier        = "Standard"
 }
+
+data "aws_kms_alias" "ssm" {
+  name = "alias/aws/ssm"
+
+  depends_on = [
+    aws_ssm_parameter.signing_key,
+    aws_ssm_parameter.origin_verify,
+  ]
+}

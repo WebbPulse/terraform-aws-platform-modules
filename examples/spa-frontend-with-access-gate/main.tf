@@ -128,15 +128,7 @@ module "frontend" {
 
   viewer_request_function_arn = one(aws_cloudfront_function.apex_redirect[*].arn)
 
-  access_gate = var.staging_access_gate ? {
-    key_group_id                                           = module.gate[0].key_group_id
-    viewer_request_function_arn                            = module.gate[0].viewer_request_function_arn
-    login_origin_domain_name                               = module.gate[0].login_origin_domain_name
-    login_origin_access_control_id                         = module.gate[0].login_origin_access_control_id
-    auth_path_pattern                                      = module.gate[0].auth_path_pattern
-    cache_policy_id_caching_disabled                       = module.gate[0].cache_policy_id_caching_disabled
-    origin_request_policy_id_all_viewer_except_host_header = module.gate[0].origin_request_policy_id_all_viewer_except_host_header
-  } : null
+  access_gate = one(module.gate[*].spa_frontend_access_gate)
 
   create_dns_records = true
   zone_id            = aws_route53_zone.staging.zone_id

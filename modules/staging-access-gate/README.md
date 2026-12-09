@@ -109,6 +109,31 @@ not start with `ey`, which is where a JWT header begins.
 | `origin_request_policy_id_all_viewer_except_host_header` | AWS managed AllViewerExceptHostHeader policy id |
 | `identity_jwt_enforced` | Whether the authorizer additionally requires an identity access token |
 | `identity_jwt_route_keys` | The route keys it requires a token on, sorted; empty when nothing is enforced |
+| `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only |
+| `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes, without the origin verify secret |
+
+## Wiring a CI role and `spa-frontend`
+
+Concatenate the reader statements into the deploy role and pass the gate object straight through,
+rather than restating each field:
+
+```hcl
+module "deploy_role" {
+  policy_statements = concat(local.deploy_statements, flatten(module.staging_access_gate[*].ci_reader_policy_statements))
+}
+
+module "frontend" {
+  access_gate                            = one(module.staging_access_gate[*].spa_frontend_access_gate)
+  access_gate_origin_verify_header_value = one(module.staging_access_gate[*].origin_verify_header_value)
+}
+```
+
+`flatten` yields an empty list when the gate's `count` is 0, where `one` would hand `concat` a
+null, and `one` yields a null `access_gate`, which is what a disabled gate wants. A distribution
+that already names its login origin keeps it with
+`merge(module.staging_access_gate[0].spa_frontend_access_gate, { login_origin_id = "..." })`,
+since changing the origin id replaces the origin. The KMS grant names the key `alias/aws/ssm`
+resolves to, which encrypts the gate's parameters because they name no key; it is never `*`.
 
 ## Design
 
