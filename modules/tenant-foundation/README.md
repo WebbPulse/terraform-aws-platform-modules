@@ -3,7 +3,25 @@
 The Terraform half of the shared multi-tenant interface (Standupless document "Shared multi-tenant
 interface (PLAT-241)"), for one product and environment.
 
-Today it carries the Stripe billing webhook endpoint only:
+It carries the pooled tenant key and its KEK store (Tyler's pooled-key decision on PLAT-241,
+2026-12-09):
+
+- exactly one symmetric KMS customer-managed key per product and environment,
+  `alias/<product>-<environment>/tenant`, with automatic rotation off (rotate on demand only), a
+  30-day deletion window and `prevent_destroy`;
+- a key-store table, `<product>-<environment>-tenant-keys`, on demand, holding each org's
+  key-encryption key (KEK) at `pk = <org_id>#KEK`, `sk = <version>`: 32 random bytes wrapped by the
+  pooled key under encryption context `org_id` and `product`. It has point-in-time recovery with a
+  7-day window, deletion protection on, no backups, and the tag `webbpulse:backup = never`, so
+  deleting an org's items crypto-shreds that org once the window ages out, inside the public "within
+  30 days" erasure commitment;
+- a key-service policy for the roles that create, unwrap and shred KEKs:
+  `kms:GenerateDataKeyWithoutPlaintext` and `kms:Decrypt` on that one key under
+  `kms:EncryptionContext:product = <product>` with an `org_id`, `kms:RotateKeyOnDemand` on it, and
+  `PutItem`, `GetItem`, `Query` and `DeleteItem` on the key store. It never grants key creation,
+  aliases or key deletion.
+
+And the Stripe billing webhook endpoint:
 
 - a standard-tier SSM SecureString under the AWS managed `aws/ssm` key for the webhook signing
   secret, named `/<product>/<environment>/stripe/webhook-signing-secret` by default. Terraform seeds
@@ -14,8 +32,7 @@ Today it carries the Stripe billing webhook endpoint only:
 - the URL to register as the product's Stripe webhook endpoint, `api_base_url` plus the shared route
   `/billing/stripe/webhook`.
 
-The pooled tenant KMS key and its per-org KEK store, the tenant-access role and the metering schedules
-land here in later releases (PLAT-244).
+The tenant-access role and the metering schedules land here in later releases (PLAT-244).
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/tenant-foundation`.
 
@@ -29,8 +46,9 @@ module "tenant_foundation" {
   product     = "flag"
   environment = "staging"
 
-  service_role_names = [module.api.role_name]
-  api_base_url       = "https://api.staging.example.com"
+  service_role_names     = [module.api.role_name]
+  key_service_role_names = [module.api.role_name]
+  api_base_url           = "https://api.staging.example.com"
 }
 ```
 
@@ -48,6 +66,7 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | --- | --- | --- |
 | `product` | Short product key, 2 to 24 lowercase letters and digits, no hyphen | required |
 | `environment` | Environment key, 2 to 16 lowercase letters and digits, no hyphen | required |
+| `key_service_role_names` | Role names the key-service policy is attached to, by position | `[]` |
 | `service_role_names` | Role names the reader policy is attached to, by position | `[]` |
 | `api_base_url` | https base URL of the API serving `POST /billing/stripe/webhook`, no trailing slash | `null` |
 | `stripe_webhook_secret_parameter_name` | Overrides the parameter name | `null` |
@@ -57,6 +76,13 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 
 | Name | Description |
 | --- | --- |
+| `pooled_key_arn` | ARN of the pooled tenant key |
+| `pooled_key_id` | Key ID of the pooled tenant key |
+| `pooled_key_alias_name` | Alias of the pooled tenant key |
+| `key_store_table_name` | Name of the key-store table |
+| `key_store_table_arn` | ARN of the key-store table |
+| `key_service_policy_arn` | ARN of the key-service policy |
+| `key_service_policy_json` | The key-service policy document |
 | `stripe_webhook_secret_parameter_name` | Name of the signing secret parameter |
 | `stripe_webhook_secret_parameter_arn` | ARN of the signing secret parameter |
 | `stripe_webhook_url` | URL to register with Stripe, or null without `api_base_url` |
@@ -65,6 +91,12 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 
 ## Gotchas
 
+- With an S3 Bucket Key, S3 sends the bucket ARN to KMS as context, never `org_id`, so SSE-KMS alone
+  cannot shred one org. Anything that must be shreddable is envelope-encrypted client-side under the
+  org's KEK before `PutObject`.
+- Deleting the pooled key or the key-store table shreds every org of the product at once. The key
+  carries `prevent_destroy` and the table deletion protection; never add the table to an AWS Backup
+  plan or take on-demand backups, because a copy outlives the shred.
 - Stripe webhook endpoints are not managed here. Register `stripe_webhook_url` in the Stripe
   dashboard (test mode for staging, live for production), one endpoint per product per environment.
 - The parameter's value is ignored after the create, so `terraform apply` never reverts a rotated
