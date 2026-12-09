@@ -7,7 +7,9 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## Unreleased
+## 2.49.0
+
+Targets 2.49.0.
 
 ### `lambda-event-source`: per-mapping SQS visibility check
 
@@ -37,6 +39,11 @@ top-level `environment_variables` out of that worker, which then carries only it
 `environment_variables` plus the Web Adapter variables when `web_adapter` is true. The existing
 check that fails the plan when a function's merged environment passes 4096 bytes as JSON now has
 worker tests too.
+
+The `lambda-api` README now documents seeding the artifact: the bootstrap object must exist before
+the first apply, and a publish step can copy the build to `lambda/<artifact-name>/bootstrap.zip`
+when that key is missing, for example with the Artifacts `python-lambda-zip.yml`
+`seed-bootstrap-key` input (PLAT-157).
 
 ## 2.48.0
 

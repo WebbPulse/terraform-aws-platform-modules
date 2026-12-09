@@ -154,6 +154,19 @@ With `ci` delivery this is the bootstrap zip, read once. Its key's directory, `l
 is the prefix `deploy_policy_json` lets the deploy job read; set `deploy_artifact_s3_prefix` to
 widen it. Every function reads the same zip, so the API and the workers always run one build.
 
+### Seeding the artifact before the first apply
+
+The object at `artifact.s3_bucket`/`artifact.s3_key` must already exist when the first apply creates
+the functions. `CreateFunction` reads it during the call, so a missing key fails that apply, and the
+deploy job that would upload a build runs only after the functions exist. Seed it once per
+environment by having the build's publish step copy the zip it built to
+`lambda/<artifact-name>/bootstrap.zip` whenever that key is missing, and point `artifact.s3_key`
+there. Later builds leave the seed alone, and `ci` delivery never reads it again after the first
+apply. The shared Artifacts `python-lambda-zip.yml` workflow does this when you set its
+`seed-bootstrap-key` input to `artifact.s3_key`: it copies the uploaded zip there only when the key
+is missing, never overwrites it, and reports `bootstrap-seeded`. See
+[Seeding the bootstrap object](https://github.com/WebbPulse/WebbPulse-Artifacts/blob/84fd30388f224ceecf8317646ce03856b98f29c2/README.md#seeding-the-bootstrap-object).
+
 ## Handler contract
 
 With the Web Adapter on, which is the default, the Lambda handler is a shell script at the root of
