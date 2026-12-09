@@ -1,6 +1,7 @@
 """Behaviour of the SES forwarder over fixture messages and fake AWS clients."""
 
-import email
+import email.message
+import email.parser
 import email.policy
 
 import pytest
@@ -9,7 +10,7 @@ import forwarder
 from conftest import FROM_ADDRESS, ROUTES, FakeSsm, Harness, load, make_event
 
 
-def parse(raw):
+def parse(raw: bytes) -> email.message.EmailMessage:
     """Parse message bytes with the modern policy.
 
     Args:
@@ -18,10 +19,10 @@ def parse(raw):
     Returns:
         The parsed message.
     """
-    return email.message_from_bytes(raw, policy=email.policy.default)
+    return email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
 
 
-def sent_message(harness, index=0):
+def sent_message(harness: Harness, index: int = 0) -> bytes:
     """The raw bytes of one SES request the harness recorded.
 
     Args:
@@ -35,27 +36,27 @@ def sent_message(harness, index=0):
 
 
 @pytest.mark.parametrize("verdict", ["spam", "virus", "dmarc"])
-def test_a_failed_verdict_drops_the_message(harness, verdict, caplog):
+def test_a_failed_verdict_drops_the_message(harness: Harness, verdict: str, caplog: pytest.LogCaptureFixture) -> None:
     """A FAIL on spam, virus or DMARC is logged and nothing is read or sent."""
     harness.store("msg-1", load("plain.eml"))
     result = harness.run(make_event(**{verdict: "FAIL"}))
 
     assert result["outcome"] == "dropped"
-    assert result["failed"] == [f"{verdict}Verdict"]
+    assert result.get("failed") == [f"{verdict}Verdict"]
     assert harness.ses.requests == []
     assert harness.s3.calls == []
     assert "forward_dropped" in caplog.text
 
 
 @pytest.mark.parametrize("status", ["GRAY", "PROCESSING_FAILED", "DISABLED", "PASS"])
-def test_only_fail_drops(harness, status):
+def test_only_fail_drops(harness: Harness, status: str) -> None:
     """Verdicts other than FAIL, including GRAY and DISABLED, still forward."""
     harness.store("msg-1", load("plain.eml"))
     result = harness.run(make_event(spam=status, virus=status, dmarc=status))
     assert result["outcome"] == "forwarded"
 
 
-def test_the_message_is_read_from_the_bucket_and_prefix(harness):
+def test_the_message_is_read_from_the_bucket_and_prefix(harness: Harness) -> None:
     """The object key is the configured prefix plus the SES message id."""
     harness.store("abc-123", load("plain.eml"))
     harness.run(make_event(message_id="abc-123"))
@@ -63,7 +64,7 @@ def test_the_message_is_read_from_the_bucket_and_prefix(harness):
 
 
 @pytest.mark.parametrize("crlf", [True, False])
-def test_from_is_rewritten_with_the_display_name_and_label(harness, crlf):
+def test_from_is_rewritten_with_the_display_name_and_label(harness: Harness, crlf: bool) -> None:
     """From carries the original name plus `via <label>` on the verified address."""
     harness.store("msg-1", load("plain.eml", crlf=crlf))
     harness.run(make_event())
@@ -75,17 +76,17 @@ def test_from_is_rewritten_with_the_display_name_and_label(harness, crlf):
     assert message["From"].addresses[0].display_name == "Jane Doe via webbpulse"
 
 
-def test_reply_to_becomes_the_original_sender(harness):
+def test_reply_to_becomes_the_original_sender(harness: Harness) -> None:
     """With no Reply-To, replying reaches the original sender."""
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event())
     message = parse(sent_message(harness))
     assert message["Reply-To"].addresses[0].addr_spec == "jane@example.org"
     assert message["Reply-To"].addresses[0].display_name == "Jane Doe"
-    assert len(message.get_all("Reply-To")) == 1
+    assert len(message.get_all("Reply-To") or []) == 1
 
 
-def test_an_existing_reply_to_is_kept(harness):
+def test_an_existing_reply_to_is_kept(harness: Harness) -> None:
     """A message that already names a Reply-To keeps it and gains no second one."""
     harness.store("msg-1", load("reply_to.eml"))
     harness.run(make_event(recipients=("billing@webbpulse.com",)))
@@ -94,7 +95,7 @@ def test_an_existing_reply_to_is_kept(harness):
     assert message["From"].addresses[0].display_name == "Support Team via webbpulse"
 
 
-def test_identity_headers_are_stripped(harness):
+def test_identity_headers_are_stripped(harness: Harness) -> None:
     """Return-Path, Sender, Message-ID and every DKIM-Signature, folded lines included, are removed."""
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event())
@@ -110,7 +111,7 @@ def test_identity_headers_are_stripped(harness):
     assert "subject" in names
 
 
-def test_the_body_is_passed_through_byte_for_byte(harness):
+def test_the_body_is_passed_through_byte_for_byte(harness: Harness) -> None:
     """Header-looking lines in the body are untouched, and the body bytes are identical."""
     original = load("plain.eml")
     harness.store("msg-1", original)
@@ -121,7 +122,7 @@ def test_the_body_is_passed_through_byte_for_byte(harness):
     assert b"Message-ID: neither is this one" in raw
 
 
-def test_multipart_with_an_attachment_survives_intact(harness):
+def test_multipart_with_an_attachment_survives_intact(harness: Harness) -> None:
     """The MIME tree, both alternatives and the attachment bytes are unchanged."""
     original = load("multipart_attachment.eml")
     harness.store("msg-1", original)
@@ -138,7 +139,7 @@ def test_multipart_with_an_attachment_survives_intact(harness):
     assert after["Reply-To"].addresses[0].addr_spec == "alice@example.com"
 
 
-def test_a_non_ascii_display_name_is_encoded(harness):
+def test_a_non_ascii_display_name_is_encoded(harness: Harness) -> None:
     """An RFC 2047 encoded name is decoded, suffixed, and encoded again."""
     harness.store("msg-1", load("non_ascii.eml", crlf=False))
     harness.run(make_event(recipients=("random@webbpulse.com",)))
@@ -150,7 +151,7 @@ def test_a_non_ascii_display_name_is_encoded(harness):
     assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
 
 
-def test_a_sender_without_a_display_name_uses_the_address(harness):
+def test_a_sender_without_a_display_name_uses_the_address(harness: Harness) -> None:
     """A bare address becomes the display name."""
     harness.store("msg-1", load("no_display_name.eml"))
     harness.run(make_event())
@@ -159,21 +160,21 @@ def test_a_sender_without_a_display_name_uses_the_address(harness):
     assert message["Reply-To"].addresses[0].addr_spec == "bob@example.net"
 
 
-def test_an_exact_route_wins(harness):
+def test_an_exact_route_wins(harness: Harness) -> None:
     """A recipient with its own route goes only to that route's destinations."""
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event())
     assert harness.ses.requests[0]["Destination"] == {"ToAddresses": ["tyler.personal@gmail.com"]}
 
 
-def test_a_catch_all_domain_route_matches_any_address_on_it(harness):
+def test_a_catch_all_domain_route_matches_any_address_on_it(harness: Harness) -> None:
     """`@domain` catches every address on the domain that has no exact route."""
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event(recipients=("Anyone@Other.Example",)))
     assert harness.ses.requests[0]["Destination"] == {"ToAddresses": ["other@gmail.com"]}
 
 
-def test_an_unrouted_address_falls_to_the_default(harness):
+def test_an_unrouted_address_falls_to_the_default(harness: Harness) -> None:
     """random@webbpulse.com has no route of its own and reaches the default destination."""
     harness.store("msg-1", load("non_ascii.eml"))
     result = harness.run(make_event(recipients=("random@webbpulse.com",)))
@@ -181,7 +182,7 @@ def test_an_unrouted_address_falls_to_the_default(harness):
     assert harness.ses.requests[0]["Destination"] == {"ToAddresses": ["catchall@gmail.com"]}
 
 
-def test_several_recipients_share_one_send_without_duplicates(harness):
+def test_several_recipients_share_one_send_without_duplicates(harness: Harness) -> None:
     """Destinations are the de-duplicated union across recipients."""
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event(recipients=("tyler@webbpulse.com", "billing@webbpulse.com")))
@@ -189,7 +190,7 @@ def test_several_recipients_share_one_send_without_duplicates(harness):
     assert harness.ses.requests[0]["Destination"]["ToAddresses"] == ["tyler.personal@gmail.com", "accounts@gmail.com"]
 
 
-def test_no_default_and_no_route_sends_nothing(caplog):
+def test_no_default_and_no_route_sends_nothing(caplog: pytest.LogCaptureFixture) -> None:
     """With an empty default an unmatched recipient is logged and not forwarded."""
     harness = Harness(routes={"routes": {"tyler@webbpulse.com": ["x@gmail.com"]}, "default": []})
     harness.store("msg-1", load("plain.eml"))
@@ -199,7 +200,7 @@ def test_no_default_and_no_route_sends_nothing(caplog):
     assert "forward_unrouted" in caplog.text
 
 
-def test_a_destination_that_would_loop_is_skipped():
+def test_a_destination_that_would_loop_is_skipped() -> None:
     """Neither the forwarding address nor a receiving address is ever a destination."""
     routes = {"routes": {"@webbpulse.com": ["forwarder@webbpulse.com", "tyler@webbpulse.com", "real@gmail.com"]}, "default": []}
     harness = Harness(routes=routes)
@@ -208,17 +209,17 @@ def test_a_destination_that_would_loop_is_skipped():
     assert harness.ses.requests[0]["Destination"]["ToAddresses"] == ["real@gmail.com"]
 
 
-def test_more_than_fifty_destinations_are_split_across_sends():
+def test_more_than_fifty_destinations_are_split_across_sends() -> None:
     """SES takes at most 50 recipients per call."""
     many = [f"user{index}@gmail.com" for index in range(120)]
     harness = Harness(routes={"routes": {}, "default": many})
     harness.store("msg-1", load("plain.eml"))
     result = harness.run(make_event())
     assert [len(r["Destination"]["ToAddresses"]) for r in harness.ses.requests] == [50, 50, 20]
-    assert result["ses_message_ids"] == ["ses-1", "ses-2", "ses-3"]
+    assert result.get("ses_message_ids") == ["ses-1", "ses-2", "ses-3"]
 
 
-def test_the_configuration_set_is_optional():
+def test_the_configuration_set_is_optional() -> None:
     """It is named on the request only when configured."""
     harness = Harness()
     harness.store("msg-1", load("plain.eml"))
@@ -228,10 +229,10 @@ def test_the_configuration_set_is_optional():
     harness = Harness(configuration_set="mail-forwarding")
     harness.store("msg-1", load("plain.eml"))
     harness.run(make_event())
-    assert harness.ses.requests[0]["ConfigurationSetName"] == "mail-forwarding"
+    assert harness.ses.requests[0].get("ConfigurationSetName") == "mail-forwarding"
 
 
-def test_an_oversized_message_sends_a_notice_instead(caplog):
+def test_an_oversized_message_sends_a_notice_instead(caplog: pytest.LogCaptureFixture) -> None:
     """A message over the limit is not read whole; the destinations get a notice naming its S3 location."""
     original = load("multipart_attachment.eml")
     harness = Harness(max_message_bytes=200)
@@ -250,7 +251,7 @@ def test_an_oversized_message_sends_a_notice_instead(caplog):
     assert "forward_too_large" in caplog.text
 
 
-def test_a_message_pushed_over_the_limit_by_the_rewrite_sends_a_notice():
+def test_a_message_pushed_over_the_limit_by_the_rewrite_sends_a_notice() -> None:
     """The limit is checked again on the rewritten bytes."""
     original = load("no_display_name.eml")
     harness = Harness(max_message_bytes=len(original))
@@ -263,7 +264,7 @@ def test_a_message_pushed_over_the_limit_by_the_rewrite_sends_a_notice():
     assert parse(sent_message(harness))["Subject"].startswith("[Too large to forward]")
 
 
-def test_the_routing_document_is_cached_for_its_ttl():
+def test_the_routing_document_is_cached_for_its_ttl() -> None:
     """One SSM read serves the container until the TTL passes."""
     now = [0.0]
     cache = forwarder.RoutingCache(clock=lambda: now[0])
@@ -278,7 +279,7 @@ def test_the_routing_document_is_cached_for_its_ttl():
     assert ssm.reads == 2
 
 
-def test_a_routing_change_is_picked_up_without_a_deploy():
+def test_a_routing_change_is_picked_up_without_a_deploy() -> None:
     """After the TTL a new parameter value routes the next message."""
     now = [0.0]
     harness = Harness()
@@ -303,19 +304,19 @@ def test_a_routing_change_is_picked_up_without_a_deploy():
         '{"default": ["not-an-address"]}',
     ],
 )
-def test_a_malformed_routing_document_is_rejected(text):
+def test_a_malformed_routing_document_is_rejected(text: str) -> None:
     """A bad document raises rather than silently forwarding nowhere."""
     with pytest.raises(ValueError):
         forwarder.Routing.parse(text)
 
 
-def test_route_keys_are_case_insensitive():
+def test_route_keys_are_case_insensitive() -> None:
     """Keys and recipients are compared lowercased."""
     routing = forwarder.Routing.parse('{"routes": {"Tyler@WebbPulse.com": ["a@gmail.com"]}, "default": []}')
     assert routing.destinations_for("TYLER@webbpulse.COM") == ("a@gmail.com",)
 
 
-def test_config_reads_the_environment():
+def test_config_reads_the_environment() -> None:
     """The handler's settings come from the variables Terraform sets."""
     config = forwarder.Config.from_env(
         {
@@ -334,7 +335,7 @@ def test_config_reads_the_environment():
     assert config.routes_ttl_seconds == 30
 
 
-def test_the_handler_wires_the_environment_and_clients(monkeypatch):
+def test_the_handler_wires_the_environment_and_clients(monkeypatch: pytest.MonkeyPatch) -> None:
     """`handler` builds the config from the environment and uses the shared clients and cache."""
     harness = Harness()
     harness.store("msg-1", load("plain.eml"))
@@ -346,8 +347,23 @@ def test_the_handler_wires_the_environment_and_clients(monkeypatch):
         "FROM_LABEL": "webbpulse",
     }.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(forwarder, "_clients", {"s3": harness.s3, "sesv2": harness.ses, "ssm": harness.ssm})
+    monkeypatch.setattr(forwarder, "_clients", lambda: forwarder.Clients(s3=harness.s3, ses=harness.ses, ssm=harness.ssm))
     monkeypatch.setattr(forwarder, "_cache", forwarder.RoutingCache())
 
     assert forwarder.handler(make_event(), None)["outcome"] == "forwarded"
     assert len(harness.ses.requests) == 1
+
+
+def test_real_boto3_clients_satisfy_the_client_protocols() -> None:
+    """The clients the handler builds in Lambda provide every operation the forwarder calls."""
+    boto3 = pytest.importorskip("boto3")
+    session = boto3.session.Session(region_name="us-east-1", aws_access_key_id="x", aws_secret_access_key="x")
+    assert isinstance(session.client("s3"), forwarder.S3Client)
+    assert isinstance(session.client("sesv2"), forwarder.SesClient)
+    assert isinstance(session.client("ssm"), forwarder.SsmClient)
+
+
+def test_a_client_missing_an_operation_is_rejected() -> None:
+    """A client that cannot serve the forwarder fails at startup, not mid-message."""
+    with pytest.raises(TypeError):
+        forwarder._require(object(), forwarder.S3Client)

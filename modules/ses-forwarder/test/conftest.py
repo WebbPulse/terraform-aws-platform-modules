@@ -3,7 +3,9 @@
 import io
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 
@@ -11,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lambda" / "forw
 
 import forwarder  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-FROM_ADDRESS = "forwarder@webbpulse.com"
-FROM_LABEL = "webbpulse"
-ROUTES = {
+FIXTURES: Path = Path(__file__).resolve().parent / "fixtures"
+FROM_ADDRESS: str = "forwarder@webbpulse.com"
+FROM_LABEL: str = "webbpulse"
+ROUTES: dict[str, object] = {
     "routes": {
         "tyler@webbpulse.com": ["tyler.personal@gmail.com"],
         "billing@webbpulse.com": ["tyler.personal@gmail.com", "accounts@gmail.com"],
@@ -24,7 +26,7 @@ ROUTES = {
 }
 
 
-def load(name, crlf=True):
+def load(name: str, crlf: bool = True) -> bytes:
     """Read a fixture message, converting it to CRLF line endings as SES stores it.
 
     Args:
@@ -38,7 +40,13 @@ def load(name, crlf=True):
     return raw.replace(b"\n", b"\r\n") if crlf else raw
 
 
-def make_event(message_id="msg-1", recipients=("tyler@webbpulse.com",), spam="PASS", virus="PASS", dmarc="PASS"):
+def make_event(
+    message_id: str = "msg-1",
+    recipients: Sequence[str] = ("tyler@webbpulse.com",),
+    spam: str = "PASS",
+    virus: str = "PASS",
+    dmarc: str = "PASS",
+) -> forwarder.SesEvent:
     """Build an SES receipt event as the Lambda action delivers it.
 
     Args:
@@ -80,16 +88,16 @@ def make_event(message_id="msg-1", recipients=("tyler@webbpulse.com",), spam="PA
 class FakeS3:
     """In-memory stand-in for the S3 client's `get_object`."""
 
-    def __init__(self, objects):
+    def __init__(self, objects: dict[tuple[str, str], bytes]) -> None:
         """Store the objects.
 
         Args:
             objects: Mapping of (bucket, key) to bytes.
         """
-        self.objects = objects
-        self.calls = []
+        self.objects: dict[tuple[str, str], bytes] = objects
+        self.calls: list[tuple[str, str]] = []
 
-    def get_object(self, Bucket, Key):
+    def get_object(self, *, Bucket: str, Key: str) -> forwarder.GetObjectOutput:
         """Return a streaming body for a stored object.
 
         Args:
@@ -107,11 +115,11 @@ class FakeS3:
 class FakeSes:
     """Records every SES v2 `send_email` request."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Start with no requests."""
-        self.requests = []
+        self.requests: list[forwarder.SendEmailRequest] = []
 
-    def send_email(self, **request):
+    def send_email(self, **request: Unpack[forwarder.SendEmailRequest]) -> forwarder.SendEmailOutput:
         """Record a request.
 
         Args:
@@ -127,16 +135,16 @@ class FakeSes:
 class FakeSsm:
     """Serves one routing document and counts reads."""
 
-    def __init__(self, document):
+    def __init__(self, document: str | dict[str, object]) -> None:
         """Store the document.
 
         Args:
             document: The routing document, as a dict or a raw string.
         """
-        self.value = document if isinstance(document, str) else json.dumps(document)
-        self.reads = 0
+        self.value: str = document if isinstance(document, str) else json.dumps(document)
+        self.reads: int = 0
 
-    def get_parameter(self, Name):
+    def get_parameter(self, *, Name: str) -> forwarder.GetParameterOutput:
         """Return the stored value.
 
         Args:
@@ -146,13 +154,18 @@ class FakeSsm:
             A GetParameter shaped response.
         """
         self.reads += 1
-        return {"Parameter": {"Name": Name, "Value": self.value}}
+        return {"Parameter": {"Value": self.value}}
 
 
 class Harness:
     """Wires a config, fake clients and a fresh cache around `forwarder.forward`."""
 
-    def __init__(self, routes=ROUTES, max_message_bytes=forwarder.SES_V2_MAX_MESSAGE_BYTES, configuration_set=None):
+    def __init__(
+        self,
+        routes: str | dict[str, object] = ROUTES,
+        max_message_bytes: int = forwarder.SES_V2_MAX_MESSAGE_BYTES,
+        configuration_set: str | None = None,
+    ) -> None:
         """Create the harness.
 
         Args:
@@ -160,7 +173,7 @@ class Harness:
             max_message_bytes: Size limit under test.
             configuration_set: Configuration set name, or None.
         """
-        self.config = forwarder.Config(
+        self.config: forwarder.Config = forwarder.Config(
             bucket="mail-inbound",
             prefix="inbound/",
             routes_parameter="/mail/forwarder/routes",
@@ -169,12 +182,12 @@ class Harness:
             configuration_set=configuration_set,
             max_message_bytes=max_message_bytes,
         )
-        self.s3 = FakeS3({})
-        self.ses = FakeSes()
-        self.ssm = FakeSsm(routes)
-        self.cache = forwarder.RoutingCache()
+        self.s3: FakeS3 = FakeS3({})
+        self.ses: FakeSes = FakeSes()
+        self.ssm: FakeSsm = FakeSsm(routes)
+        self.cache: forwarder.RoutingCache = forwarder.RoutingCache()
 
-    def store(self, message_id, raw):
+    def store(self, message_id: str, raw: bytes) -> None:
         """Put a raw message where the S3 action would have written it.
 
         Args:
@@ -183,7 +196,7 @@ class Harness:
         """
         self.s3.objects[(self.config.bucket, f"{self.config.prefix}{message_id}")] = raw
 
-    def run(self, event):
+    def run(self, event: forwarder.SesEvent) -> forwarder.ForwardResult:
         """Invoke the forwarder.
 
         Args:
@@ -196,6 +209,6 @@ class Harness:
 
 
 @pytest.fixture
-def harness():
+def harness() -> Harness:
     """A harness with the default routes."""
     return Harness()
