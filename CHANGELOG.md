@@ -7,9 +7,9 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## 2.61.0
+## 2.54.0
 
-Targets 2.61.0.
+Targets 2.54.0.
 
 ### `lambda-event-source`: per-source targets
 
