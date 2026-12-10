@@ -4,6 +4,7 @@ A single-page application served from a private S3 bucket through CloudFront: th
 access block and policy, an origin access control, the distribution, and optionally the Route 53
 alias records. Client-side routes work because 403 and 404 from S3 come back as the SPA shell with a
 200. With `access_gate` set, only 404 does: 403 goes to the gate's sign-in-required page instead.
+With `not_found_page_path` set, 404 serves that page with a real 404 status instead of the shell.
 Every S3 behavior carries a response headers policy: HSTS, nosniff, a strict referrer policy,
 `X-Frame-Options: DENY` and a Content-Security-Policy, report-only by default (see
 [Security headers](#security-headers)).
@@ -56,7 +57,8 @@ module "frontend" {
 | `security_headers` | The policy this module builds when `response_headers_policy_id` is null; see [Security headers](#security-headers) | `{}` |
 | `forwarded_values` | Legacy cache settings used only in `forwarded_values` mode | `{}` |
 | `spa_fallback_error_codes` | Origin error codes turned into a 200 carrying the SPA shell; 403 is dropped when `access_gate` is set | `[403, 404]` |
-| `error_caching_min_ttl` | Seconds the fallback response is cached | `0` |
+| `not_found_page_path` | Object such as `/404.html` served with a 404 for a missing key; drops 404 from the SPA fallback and grants CloudFront `s3:ListBucket` | `null` |
+| `error_caching_min_ttl` | Seconds the fallback response, and the `not_found_page_path` response, is cached | `0` |
 | `viewer_request_function_arn` | Existing CloudFront Function for the default behavior | `null` |
 | `viewer_request_function` | Build the viewer-request function here from a `canonical_host`; see Gotchas | `null` |
 | `access_gate` | staging-access-gate outputs; wires the gate into this distribution | `null` |
@@ -244,6 +246,13 @@ module's sends `DENY`, no `X-XSS-Protection` and the CSP.
   direct 302, and the 404 fallback to the shell is then fetched through a signed behavior. It is off
   by default so `~> 2.x` adopters plan no change; turn it on in staging first and check that `/`
   reaches login and that a signed-in deep link still gets the shell.
+- **`not_found_page_path` is for prerendered sites only.** With it set, a missing key is a 404 that
+  serves the page with a 404 status, so search engines stop indexing soft-404s. A client-side route
+  with no object behind it gets that page too, so set it only when every route is an object in the
+  bucket. 403 is untouched: it still falls back to the shell, or goes to the sign-in-required page
+  with `access_gate`. The `s3:ListBucket` statement is the one `access_gate` already adds, so with
+  both set the policy carries it once; with a gate and this input nothing falls back to the shell.
+  Null, the default, plans no change.
 - **`public_paths` takes named S3 paths out from behind the gate.** Each pattern becomes an ordered
   behavior ahead of the gate's own, on the S3 origin with the default behavior's cache settings,
   no `trusted_key_groups` and no viewer-request function. A viewer-request exemption cannot do

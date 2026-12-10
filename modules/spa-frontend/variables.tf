@@ -232,8 +232,20 @@ variable "spa_fallback_error_codes" {
   }
 }
 
+variable "not_found_page_path" {
+  description = "Optional path of an object in the bucket, such as /404.html, that CloudFront serves with a real 404 status for a missing key. When set, 404 is dropped from the SPA fallback, a 404 custom error response serves this page, and CloudFront is granted s3:ListBucket so a missing key reaches CloudFront as 404 rather than 403. 403 handling is unchanged. Null, the default, keeps the SPA fallback for 404 and plans no change. Only for a site that prerenders every route: a client-side route with no object behind it gets this page with a 404."
+  type        = string
+  default     = null
+  nullable    = true
+
+  validation {
+    condition     = var.not_found_page_path == null || can(regex("^/[^*?#]+$", var.not_found_page_path))
+    error_message = "not_found_page_path must start with / and name one object, for example /404.html, with no wildcard, query or fragment."
+  }
+}
+
 variable "error_caching_min_ttl" {
-  description = "Seconds CloudFront caches the SPA fallback response for each error code in spa_fallback_error_codes."
+  description = "Seconds CloudFront caches the SPA fallback response for each error code in spa_fallback_error_codes, and the not_found_page_path response when that is set."
   type        = number
   default     = 0
 

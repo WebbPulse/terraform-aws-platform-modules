@@ -51,7 +51,7 @@ locals {
     }
   }
 
-  bucket_policy_statements = local.gate_enabled ? [local.cloudfront_read_statement, local.cloudfront_list_statement] : [local.cloudfront_read_statement]
+  bucket_policy_statements = local.cloudfront_list_enabled ? [local.cloudfront_read_statement, local.cloudfront_list_statement] : [local.cloudfront_read_statement]
 }
 
 resource "aws_s3_bucket_policy" "this" {

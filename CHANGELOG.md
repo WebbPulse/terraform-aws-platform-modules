@@ -7,6 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.62.0
+
+Targets 2.62.0.
+
+### `spa-frontend`: an optional not-found page served with a real 404 status
+
+**No plan change** for existing consumers: the new `not_found_page_path` input is null by default
+and renders nothing (PLAT-435). Set it to an object such as `/404.html` and a missing key serves
+that page with a 404 instead of the SPA shell with a 200, so a prerendered site stops returning
+soft-404s that search engines index. It drops 404 from the SPA fallback, adds a 404 custom error
+response, and grants CloudFront `s3:ListBucket` so S3 answers a missing key with 404 rather than
+403. That grant is the statement `access_gate` already adds, so with both set the policy carries it
+once. 403 handling is unchanged. Only for sites that prerender every route: a client-side route
+with no object behind it gets the not-found page.
+
 ## 2.61.0
 
 Targets 2.61.0.
@@ -41,18 +56,11 @@ their replacement is archived and take over the lookup key atomically. The READM
 two-key pattern (a Terraform key and a runtime key, both restricted, per product per environment,
 moved from 1Password through stdin) and what stays dashboard-only. The module needs Terraform 1.11
 or later for write-only arguments.
+
 ## 2.59.0
 
-Targets 2.59.0.
-
-### `ses-forwarder`: excuse SES spam verdicts for authenticated trusted senders
-
-**Plan change for every consumer:** one in-place update of the forwarder Lambda function (new code
-and an added `TRUSTED_SENDER_DOMAINS` environment variable, empty by default), nothing else (PLAT-406). SES's spam filter dropped Microsoft's verification-code
-mail although it passed SPF, DKIM and DMARC. With `trusted_sender_domains` set, a spam `FAIL` is
-excused only when it is the sole failed verdict, DMARC passes, and the single From address is on a
-listed domain or one of its subdomains; the function logs `forward_spam_excused` and forwards it.
-Virus and DMARC failures always drop, and an empty list keeps the old behaviour.
+`ses-forwarder`: `trusted_sender_domains` excuses an SES spam verdict for authenticated mail from
+listed domains (PLAT-406). Plan change: one in-place update of the forwarder Lambda.
 
 ## 2.58.0
 
