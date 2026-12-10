@@ -7,6 +7,26 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.58.0
+
+Targets 2.58.0.
+
+### `status-page`: new module, a product status page driven by CloudWatch alarms
+
+**No plan change** for existing consumers; this is a new module (PLAT-360). It composes
+`spa-frontend` (bucket and distribution, an enforced CSP by default), `lambda-function` (the
+generator), `dynamodb-tables` (an on-demand `<name>-incidents` table keyed `pk`/`sk` with a `gsi1`
+index and an `expires_at` TTL) and, behind `generator_alarms.enabled`, `api-alarms`. Each entry in
+`components` gets one EventBridge rule matching state changes of exactly its alarms; a schedule,
+`rate(1 hour)` by default, re-renders the page as well. An AWS_IAM Function URL takes operator
+incident notes, and `operator_policy_json` is the grant for the operator role. The generator code
+lives in webbpulse-python as `webbpulse.status_page.handler.handler`; the module takes the artifact
+as `generator.code` and hands the handler a `STATUS_PAGE_*` environment contract documented in the
+module README. `components` holds 1 to 49 entries so a publish fits one DynamoDB transaction, and
+`generator.reserved_concurrency` is an opt-in reservation, off by default. At rest it costs nothing: the alarms, PITR and CloudFront invalidations are all off by
+default. It is the first module to reference its siblings by relative path, which the registry
+package resolves within one tag.
+
 ## 2.57.0
 
 Targets 2.57.0.
@@ -138,21 +158,8 @@ At rest the key costs $1/month; the table costs cents of storage and PITR.
 
 ## 2.55.0
 
-Targets 2.55.0.
-
-### `tenant-foundation`: new module, the Stripe billing webhook endpoint
-
-**No plan change** for existing consumers; this is a new module (PLAT-244). It creates a
-standard-tier SSM SecureString under the AWS managed `aws/ssm` key for the Stripe webhook signing
-secret, `/<product>/<environment>/stripe/webhook-signing-secret` by default, seeded with a
-placeholder and ignored after the create so the real `whsec_` value is put out of band from
-1Password. A managed policy `<product>-<environment>-stripe-webhook` grants `ssm:GetParameter` on
-that one parameter and attaches by position to every `service_role_names` role. `api_base_url`
-feeds the `stripe_webhook_url` output, the shared `/billing/stripe/webhook` route to register with
-Stripe. Nothing here costs anything at rest.
-
-The pooled tenant key with its per-org KEK store (Tyler, PLAT-241, 2026-12-09), the tenant-access
-role and the metering schedules follow in later releases.
+`tenant-foundation`: new module with the Stripe webhook signing secret as an out-of-band SSM
+SecureString, its reader policy and the webhook URL (PLAT-244). No plan change.
 
 ## 2.54.0
 

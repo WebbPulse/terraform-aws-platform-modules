@@ -59,6 +59,7 @@ existing consumer's plan stays empty.
 | [`modules/ses-mail-domain`](modules/ses-mail-domain/) | One domain's SES mail DNS: a domain identity with Easy DKIM, a custom MAIL FROM with its MX and SPF, an apex SPF with extra includes, DMARC, and an apex MX to SES inbound behind a cutover flag. Writes every record, only the DKIM CNAMEs, or none through an `aws.records` provider, and outputs every record as data for a zone owned elsewhere. |
 | [`modules/ses-forwarder`](modules/ses-forwarder/) | The SES inbound mail forwarder Lambda: drops spam, virus and DMARC failures from the receipt verdicts, reads the raw message from the receipt rule's S3 prefix, routes by address or catch-all domain from an SSM document edited without a deploy, rewrites From to a verified address with the sender's name and `via <label>` and Reply-To to the sender, and sends through SES v2 raw content with a notice in place of anything over 40 MiB. |
 | [`modules/ecs-fargate`](modules/ecs-fargate/) | A cluster with Container Insights off and a map of Fargate task definitions for on-demand tasks: arm64 by default, a log group and task role per task, one shared execution role whose secret read grants are derived from the task map, and a ready-made `ecs:RunTask` policy with the `iam:PassRole` that call needs. No services, no load balancers, no scheduling. |
+| [`modules/status-page`](modules/status-page/) | A product status page with nothing billed at rest: spa-frontend bucket and distribution, a generator Lambda that re-renders on each component's CloudWatch alarm state changes and on a schedule, an on-demand incidents table, and an IAM-authenticated Function URL for operator incident notes. The handler code ships from webbpulse-python. |
 
 Each module README carries its purpose, a minimal example, the full inputs and outputs tables, and
 a "Gotchas" section. Anything longer lived, such as the `moved` blocks that adopted an existing
@@ -73,8 +74,10 @@ versions.tf             the root module; empty on purpose until the composite ex
 ```
 
 Each module directory is self-contained: its own `versions.tf`, its own README with inputs and
-outputs, its own tests. Nothing under `modules/` references a sibling by relative path; a module
-that needs another one consumes it through the registry like everyone else.
+outputs, its own tests. A module that composes others, such as `status-page`, references its
+siblings by relative path (`../spa-frontend`), which resolves inside the one registry package a tag
+publishes, so a consumer always gets the siblings from the same release. CI's affected-module
+resolver follows those paths, so changing a sibling also tests every module that embeds it.
 
 ## Releasing
 
