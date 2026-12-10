@@ -47,7 +47,7 @@ provider "aws" {
 
 module "staging_dns" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-dns"
-  version = "~> 1.6"
+  version = "2.57.0"
 
   providers = {
     aws        = aws
@@ -65,7 +65,7 @@ locals {
 
 module "site_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "~> 1.6"
+  version = "2.57.0"
 
   providers = {
     aws         = aws.us_east_1
@@ -81,7 +81,7 @@ module "site_certificate" {
 
 module "api_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "~> 1.6"
+  version = "2.57.0"
 
   providers = {
     aws         = aws

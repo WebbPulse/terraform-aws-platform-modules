@@ -8,5 +8,4 @@ modules/*/package*.json
 modules/*/test/gate.rendered.js
 .claude/
 .terraform/
-.terraform.lock.hcl
 __pycache__/
