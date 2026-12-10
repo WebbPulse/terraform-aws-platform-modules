@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.61.0
+
+Targets 2.61.0.
+
+### `dynamodb-tables`: global secondary indexes in the `tables` output
+
+**No plan change** for existing consumers (PLAT-426). Each value of the `tables` output gains a
+`global_secondary_indexes` field: every index on the table, sorted by name, as
+`{ name, hash_key, range_key, projection_type, non_key_attributes }`, known at plan time so a
+consumer's `terraform test` can assert each index's keys and projection instead of parsing
+`dynamodb.tf` as text. `range_key` is null on an index without a sort key and `non_key_attributes`
+is a sorted list on an `INCLUDE` index, null otherwise. The resource's `global_secondary_index`
+blocks and the output are built from one normalised list, so they cannot disagree; the blocks are a
+set, so reordering them changes nothing in the plan. The field is additive and no existing output
+changes.
+
 ## 2.60.0
 
 Targets 2.60.0.
@@ -40,23 +56,8 @@ Virus and DMARC failures always drop, and an empty list keeps the old behaviour.
 
 ## 2.58.0
 
-Targets 2.58.0.
-
-### `status-page`: new module, a product status page driven by CloudWatch alarms
-
-**No plan change** for existing consumers; this is a new module (PLAT-360). It composes
-`spa-frontend` (bucket and distribution, an enforced CSP by default), `lambda-function` (the
-generator), `dynamodb-tables` (an on-demand `<name>-incidents` table keyed `pk`/`sk` with a `gsi1`
-index and an `expires_at` TTL) and, behind `generator_alarms.enabled`, `api-alarms`. Each entry in
-`components` gets one EventBridge rule matching state changes of exactly its alarms; a schedule,
-`rate(1 hour)` by default, re-renders the page as well. An AWS_IAM Function URL takes operator
-incident notes, and `operator_policy_json` is the grant for the operator role. The generator code
-lives in webbpulse-python as `webbpulse.status_page.handler.handler`; the module takes the artifact
-as `generator.code` and hands the handler a `STATUS_PAGE_*` environment contract documented in the
-module README. `components` holds 1 to 49 entries so a publish fits one DynamoDB transaction, and
-`generator.reserved_concurrency` is an opt-in reservation, off by default. At rest it costs nothing: the alarms, PITR and CloudFront invalidations are all off by
-default. It is the first module to reference its siblings by relative path, which the registry
-package resolves within one tag.
+`status-page`: new module, a product status page driven by CloudWatch alarms, composing
+`spa-frontend`, `lambda-function`, `dynamodb-tables` and `api-alarms` (PLAT-360). No plan change.
 
 ## 2.57.0
 

@@ -89,11 +89,28 @@ Each entry in `tables`:
 
 | Name | Description |
 | --- | --- |
-| `tables` | Short key to `{ name, arn, id, stream_arn, stream_label }` |
+| `tables` | Short key to `{ name, arn, id, stream_arn, stream_label, global_secondary_indexes }`; see below |
 | `table_names` | Short key to full table name, the map a Lambda takes as environment variables |
 | `table_arns` | Short key to table ARN |
 | `table_arns_list` | Every table ARN as a list sorted by key, for an IAM resource list |
 | `stream_arns` | Short key to latest stream ARN, null on a table without a stream |
+
+`global_secondary_indexes` lists every index on the table, sorted by name, each as
+`{ name, hash_key, range_key, projection_type, non_key_attributes }`. `range_key` is null on an index
+without a sort key, `projection_type` carries the `ALL` default when the input left it unset, and
+`non_key_attributes` is a sorted list on an `INCLUDE` index and null otherwise. It is known at plan
+time, so a consumer's `terraform test` with `command = plan` can assert on it:
+
+```hcl
+assert {
+  condition     = module.dynamodb.tables["main"].global_secondary_indexes[0].hash_key == "tenant"
+  error_message = "The by_tenant index must be keyed by tenant."
+}
+```
+
+The list comes from the same normalised value the resource's `global_secondary_index` blocks are
+written from, not read back from the resource. The provider's index set is unknown at plan time, and
+every read of it raises a deprecation warning for its `hash_key` and `range_key` attributes.
 
 ## Gotchas
 
