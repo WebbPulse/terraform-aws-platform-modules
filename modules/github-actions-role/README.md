@@ -31,7 +31,7 @@ module "github_actions_role" {
 | Name | Description | Default |
 | --- | --- | --- |
 | `role_name` | Full role name, taken as-is; a rename replaces the role | required |
-| `role_path` | IAM path of the role; changing it replaces the role | `"/"` |
+| `role_path` | IAM path of the role; changing it replaces the role, so change `role_name` with it | `"/"` |
 | `role_description` | Description shown on the IAM role | `null` |
 | `max_session_duration` | Maximum session duration in seconds, 3600 to 43200 | `3600` |
 | `permissions_boundary_arn` | ARN of a permissions boundary policy to set on the role | `null` |
@@ -154,6 +154,15 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 - Terraform does not order a consumer's own policy changes after the module's attachments. A
   consumer that drops a grant the module now carries should add `depends_on` on
   `preset_policy_attachment_ids`, so a deploy running mid-apply is not briefly denied.
+- Moving statements out of `policy_statements` into a preset or `managed_statements` keeps every
+  grant live in one apply. A shrinking inline policy is updated only after the new attachments
+  exist, and the inline policy has `create_before_destroy`, so when the last statement moves its
+  delete also waits for them. That ordering reads the inline policy's recorded dependencies, which
+  any apply on 2.52.0 or later writes; a workspace last applied on an older release should take the
+  bump in one apply and the move in the next.
+- `create_before_destroy` on the inline policy carries over to the role and the managed policies it
+  depends on. IAM names are unique regardless of path, so changing only `role_path` now fails with
+  `EntityAlreadyExists`: change `role_name` in the same apply.
 - IAM caps the inline policies on a role at 10240 characters together and each managed policy at
   6144; the plan fails on either rather than the apply. Move large statement sets into
   `managed_statements` or a policy passed through `additional_policy_arns`. A role takes 10 managed
