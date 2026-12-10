@@ -51,6 +51,7 @@ module "github_actions_role" {
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
 | `spa_deploy` | Preset: `{ bucket_arns, distribution_arns }` for an S3 sync and CloudFront invalidation | `null` |
 | `codeartifact_read` | Preset: `{ domain_owner, domain, region, repositories }` for package reads from CodeArtifact; `{}` means the shared `webbpulse` domain | `null` |
+| `lambda_artifact_upload` | Preset: `{ prefix, account_id, region }` for zip uploads to the account's Lambda artifact bucket; `{}` means `lambda/` in the caller's account and region | `null` |
 
 Each `policy_statements` entry is an object:
 
@@ -83,6 +84,8 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `codeartifact_read` | `CodeArtifactToken` | `codeartifact:GetAuthorizationToken` on the domain |
 | `codeartifact_read` | `CodeArtifactRead` | the `codeartifact` module's ten default reader actions on each repository and `package/<domain>/<repository>/*` |
 | `codeartifact_read` | `CodeArtifactBearerToken` | `sts:GetServiceBearerToken` on `*`, only for `sts:AWSServiceName` `codeartifact.amazonaws.com` |
+| `lambda_artifact_upload` | `LambdaArtifactList` | `s3:ListBucket` on `webbpulse-lambda-artifacts-<account>-<region>` |
+| `lambda_artifact_upload` | `LambdaArtifactReadWrite` | `s3:GetObject`, `GetObjectVersion`, `PutObject` on `<bucket>/<prefix>*` |
 
 ## Outputs
 
@@ -93,6 +96,7 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `oidc_provider_arn` | ARN of the provider the role trusts, created or passed in |
 | `managed_policy_arns` | ARNs of the managed policies the module created, keyed by preset or `managed_statements` |
 | `preset_policy_attachment_ids` | IDs of the role attachments of those policies, same keys, for `depends_on` |
+| `lambda_artifact_bucket_name` | The artifact bucket `lambda_artifact_upload` resolved, or null; pass it to `lambda-api` instead of rebuilding the name |
 
 ## Gotchas
 
@@ -143,6 +147,10 @@ Each enabled preset renders its fixed statements into its own customer-managed p
   also grants the package ARNs, because the package-level read actions such as
   `GetPackageVersionAsset` authorize against `package/...`, not the repository. A test checks the
   actions and sids against the `codeartifact` module's `consumer_policy_statements`.
+- `lambda_artifact_upload` encodes the bucket name WebbPulse-Platform gives the account's Lambda
+  artifact bucket, `webbpulse-lambda-artifacts-<account>-<region>`, so this module is the one place
+  outside Platform that knows it. It does not create the bucket. The deploy job's read of the zip
+  stays in `lambda-api`'s `deploy_policy_json`.
 - Terraform does not order a consumer's own policy changes after the module's attachments. A
   consumer that drops a grant the module now carries should add `depends_on` on
   `preset_policy_attachment_ids`, so a deploy running mid-apply is not briefly denied.
