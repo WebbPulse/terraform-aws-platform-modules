@@ -17,3 +17,8 @@ output "managed_policy_arns" {
   description = "ARNs of the managed policies this module creates and attaches, keyed by preset name (lambda_image_deploy, lambda_zip_deploy, ecr_push, spa_deploy) or managed_statements. Only enabled ones appear."
   value       = { for key, policy in aws_iam_policy.this : key => policy.arn }
 }
+
+output "preset_policy_attachment_ids" {
+  description = "IDs of the role policy attachments for the managed policies this module creates, keyed like managed_policy_arns: by preset name or managed_statements. Only enabled ones appear. Reference it, or add depends_on on it, to order a consumer's own policy changes after the module's grants land, so a deploy running mid-apply is not briefly denied."
+  value       = { for key, attachment in aws_iam_role_policy_attachment.this : key => attachment.id }
+}

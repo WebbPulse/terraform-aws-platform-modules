@@ -78,6 +78,8 @@ locals {
     var.lambda_image_deploy.invoke_function_arns == null ? var.lambda_image_deploy.function_arns : var.lambda_image_deploy.invoke_function_arns
   )
 
+  lambda_zip_invoke_function_arns = var.lambda_zip_deploy == null ? [] : var.lambda_zip_deploy.invoke_function_arns
+
   preset_statement_inputs = {
     lambda_image_deploy = concat(
       var.lambda_image_deploy == null ? [] : [
@@ -95,13 +97,22 @@ locals {
         },
       ],
     )
-    lambda_zip_deploy = var.lambda_zip_deploy == null ? [] : [
-      {
-        sid       = "LambdaZipDeploy"
-        actions   = tolist(local.lambda_zip_deploy_actions)
-        resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : [arn, "${arn}:*"]]))
-      },
-    ]
+    lambda_zip_deploy = concat(
+      var.lambda_zip_deploy == null ? [] : [
+        {
+          sid       = "LambdaZipDeploy"
+          actions   = tolist(local.lambda_zip_deploy_actions)
+          resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : [arn, "${arn}:*"]]))
+        },
+      ],
+      length(local.lambda_zip_invoke_function_arns) == 0 ? [] : [
+        {
+          sid       = "LambdaSmokeInvoke"
+          actions   = tolist(["lambda:InvokeFunction"])
+          resources = tolist(flatten([for arn in local.lambda_zip_invoke_function_arns : [arn, "${arn}:*"]]))
+        },
+      ],
+    )
     ecr_push = concat(
       var.ecr_push == null ? [] : [
         {

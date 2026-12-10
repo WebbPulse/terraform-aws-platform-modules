@@ -235,3 +235,48 @@ run "more_attachments_than_the_default_quota_warn" {
 
   expect_failures = [check.attached_policy_count]
 }
+
+run "preset_policy_attachment_ids_names_every_module_attachment" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+    }
+    spa_deploy = {
+      bucket_arns = ["arn:aws:s3:::example-staging-frontend"]
+    }
+    managed_statements = [
+      {
+        sid       = "ReadParameters"
+        actions   = ["ssm:GetParameter"]
+        resources = ["arn:aws:ssm:us-west-2:123456789012:parameter/example/*"]
+      },
+    ]
+    additional_policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+  }
+
+  assert {
+    condition     = sort(keys(output.preset_policy_attachment_ids)) == tolist(["lambda_zip_deploy", "managed_statements", "spa_deploy"])
+    error_message = "preset_policy_attachment_ids must carry one entry per managed policy the module creates, keyed like managed_policy_arns, and none for additional_policy_arns."
+  }
+}
+
+run "preset_policy_attachment_ids_is_empty_without_presets" {
+  command = plan
+
+  variables {
+    policy_statements = [
+      {
+        sid       = "EcrAuth"
+        actions   = ["ecr:GetAuthorizationToken"]
+        resources = ["*"]
+      },
+    ]
+  }
+
+  assert {
+    condition     = output.preset_policy_attachment_ids == {}
+    error_message = "With no preset and no managed_statements there is no module attachment to order after."
+  }
+}
