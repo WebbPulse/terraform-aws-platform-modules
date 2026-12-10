@@ -111,3 +111,26 @@ run "a_receipt_rule_arn_must_name_a_rule" {
 
   expect_failures = [var.receipt_rule_arn]
 }
+
+run "a_trusted_sender_domain_must_be_a_bare_lowercase_domain" {
+  command = plan
+
+  variables {
+    trusted_sender_domains = ["@Microsoft.com"]
+  }
+
+  expect_failures = [var.trusted_sender_domains]
+}
+
+run "trusted_sender_domains_reach_the_handler" {
+  command = plan
+
+  variables {
+    trusted_sender_domains = ["microsoft.com", "accounts.google.com"]
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables["TRUSTED_SENDER_DOMAINS"] == "microsoft.com,accounts.google.com"
+    error_message = "The trusted sender domains reach the handler as one comma separated variable."
+  }
+}

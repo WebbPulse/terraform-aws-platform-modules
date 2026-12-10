@@ -46,6 +46,7 @@ def make_event(
     spam: str = "PASS",
     virus: str = "PASS",
     dmarc: str = "PASS",
+    from_header: Sequence[str] = ("Jane Doe <jane@example.org>",),
 ) -> forwarder.SesEvent:
     """Build an SES receipt event as the Lambda action delivers it.
 
@@ -55,6 +56,7 @@ def make_event(
         spam: spamVerdict status.
         virus: virusVerdict status.
         dmarc: dmarcVerdict status.
+        from_header: The From values SES parsed into `commonHeaders`.
 
     Returns:
         The event dict.
@@ -69,6 +71,7 @@ def make_event(
                         "messageId": message_id,
                         "source": "jane@example.org",
                         "destination": list(recipients),
+                        "commonHeaders": {"from": list(from_header)},
                     },
                     "receipt": {
                         "recipients": list(recipients),
@@ -165,6 +168,7 @@ class Harness:
         routes: str | dict[str, object] = ROUTES,
         max_message_bytes: int = forwarder.SES_V2_MAX_MESSAGE_BYTES,
         configuration_set: str | None = None,
+        trusted_sender_domains: tuple[str, ...] = (),
     ) -> None:
         """Create the harness.
 
@@ -172,6 +176,7 @@ class Harness:
             routes: Routing document served from SSM.
             max_message_bytes: Size limit under test.
             configuration_set: Configuration set name, or None.
+            trusted_sender_domains: Domains whose spam verdict DMARC can excuse.
         """
         self.config: forwarder.Config = forwarder.Config(
             bucket="mail-inbound",
@@ -181,6 +186,7 @@ class Harness:
             from_label=FROM_LABEL,
             configuration_set=configuration_set,
             max_message_bytes=max_message_bytes,
+            trusted_sender_domains=trusted_sender_domains,
         )
         self.s3: FakeS3 = FakeS3({})
         self.ses: FakeSes = FakeSes()

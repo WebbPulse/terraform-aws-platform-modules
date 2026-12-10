@@ -389,3 +389,75 @@ def test_a_plus_addressed_recipient_is_forwarded_with_from_rewritten_and_reply_t
     assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
     assert message["From"].addresses[0].display_name == "Jane Doe via webbpulse"
     assert message["Reply-To"].addresses[0].addr_spec == "jane@example.org"
+
+
+MICROSOFT_FROM = ("Microsoft <microsoft-noreply@microsoft.com>",)
+
+
+@pytest.mark.parametrize(
+    "from_header",
+    [MICROSOFT_FROM, ("Azure <no-reply@billing.microsoft.com>",), ("MICROSOFT-NOREPLY@MICROSOFT.COM",)],
+)
+def test_a_spam_fail_from_an_authenticated_trusted_domain_is_forwarded(from_header: tuple[str, ...], caplog: pytest.LogCaptureFixture) -> None:
+    """Spam FAIL is excused when DMARC passes and the From domain, or its parent, is trusted."""
+    harness = Harness(trusted_sender_domains=("microsoft.com",))
+    harness.store("msg-1", load("plain.eml"))
+    result = harness.run(make_event(spam="FAIL", from_header=from_header))
+
+    assert result["outcome"] == "forwarded"
+    assert len(harness.ses.requests) == 1
+    assert "forward_spam_excused" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("dmarc", "from_header"),
+    [
+        ("GRAY", MICROSOFT_FROM),
+        ("FAIL", MICROSOFT_FROM),
+        ("PROCESSING_FAILED", MICROSOFT_FROM),
+        ("PASS", ("Lookalike <noreply@evilmicrosoft.com>",)),
+        ("PASS", ("Spoof <noreply@microsoft.com.evil.example>",)),
+        ("PASS", ("Jane Doe <jane@example.org>",)),
+        ("PASS", ()),
+        ("PASS", ("a@microsoft.com", "b@evil.example")),
+        ("PASS", ("a@microsoft.com, b@evil.example",)),
+        ("PASS", ("not an address",)),
+    ],
+)
+def test_a_spam_fail_without_an_authenticated_trusted_sender_is_dropped(dmarc: str, from_header: tuple[str, ...]) -> None:
+    """Spam FAIL still drops unless DMARC passes for exactly one From address on a trusted domain."""
+    harness = Harness(trusted_sender_domains=("microsoft.com",))
+    harness.store("msg-1", load("plain.eml"))
+    result = harness.run(make_event(spam="FAIL", dmarc=dmarc, from_header=from_header))
+
+    assert result["outcome"] == "dropped"
+    assert harness.ses.requests == []
+
+
+def test_a_virus_from_a_trusted_domain_is_still_dropped() -> None:
+    """A trusted, authenticated sender never excuses a virus verdict."""
+    harness = Harness(trusted_sender_domains=("microsoft.com",))
+    harness.store("msg-1", load("plain.eml"))
+    result = harness.run(make_event(spam="FAIL", virus="FAIL", from_header=MICROSOFT_FROM))
+
+    assert result["outcome"] == "dropped"
+    assert result.get("failed") == ["spamVerdict", "virusVerdict"]
+    assert harness.ses.requests == []
+
+
+def test_without_trusted_domains_a_spam_fail_drops_even_when_dmarc_passes() -> None:
+    """The default configuration keeps dropping every spam FAIL."""
+    harness = Harness()
+    harness.store("msg-1", load("plain.eml"))
+    result = harness.run(make_event(spam="FAIL", from_header=MICROSOFT_FROM))
+
+    assert result["outcome"] == "dropped"
+
+
+def test_config_reads_trusted_sender_domains() -> None:
+    """TRUSTED_SENDER_DOMAINS is split on commas, trimmed and lowercased; unset means none."""
+    base = {"MAIL_BUCKET": "b", "ROUTES_PARAMETER": "/p", "FROM_ADDRESS": FROM_ADDRESS, "FROM_LABEL": "webbpulse"}
+    config = forwarder.Config.from_env({**base, "TRUSTED_SENDER_DOMAINS": " Microsoft.com ,,github.com "})
+
+    assert config.trusted_sender_domains == ("microsoft.com", "github.com")
+    assert forwarder.Config.from_env(base).trusted_sender_domains == ()

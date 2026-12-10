@@ -4,7 +4,8 @@ Forwards mail that SES receives to external mailboxes such as Gmail. An SES rece
 each raw message to S3 and then invokes this function, which:
 
 1. drops the message, logging it and sending nothing, when SES's `spamVerdict`, `virusVerdict` or
-   `dmarcVerdict` is `FAIL`;
+   `dmarcVerdict` is `FAIL`, except that a spam `FAIL` alone is excused when DMARC passes and the
+   single From address is on a domain in `trusted_sender_domains`;
 2. maps each receipt recipient to its destinations through a routing document in SSM;
 3. reads the raw message from S3 and rewrites its headers so the forward passes SPF and DMARC;
 4. sends it with SES v2 `SendEmail` raw content, through an optional configuration set.
@@ -79,6 +80,7 @@ resource "aws_ses_receipt_rule" "webbpulse" {
 | `configuration_set_name` | Configuration set every forward is sent through, also granted on the role | `null` |
 | `additional_send_resource_arns` | Further SES resources the role may send against, for sandbox recipient identities | `[]` |
 | `max_message_bytes` | Largest rewritten message forwarded whole; a larger one becomes a notice. At most 40 MiB | `41943040` |
+| `trusted_sender_domains` | From domains, and their subdomains, whose spam `FAIL` is excused when DMARC passes. Virus and DMARC failures always drop | `[]` |
 | `receipt_rule_arn` | Narrows the SES invoke permission to one receipt rule; null allows any rule in the account | `null` |
 | `memory_size` | Function memory in MB | `512` |
 | `timeout` | Function timeout in seconds | `60` |
@@ -162,6 +164,12 @@ sending a notice for an oversized message.
 - **The receipt rule must turn on scanning** (`scan_enabled = true`), or SES reports the spam and
   virus verdicts as `DISABLED` and only the DMARC verdict can drop a message. Only `FAIL` drops;
   `GRAY` and `PROCESSING_FAILED` are forwarded.
+- **SES's spam filter flags some legitimate transactional mail**, such as Microsoft's verification
+  codes, which pass SPF, DKIM and DMARC. `trusted_sender_domains` excuses a spam `FAIL` only when it
+  is the sole failed verdict, DMARC passes (SPF or DKIM aligned with the From domain), and the one
+  From address SES parsed is on a listed domain or its subdomain. A lookalike domain, a second From
+  address or a DMARC `GRAY` still drops. Keep the list to vendors whose codes you wait on: anyone who
+  controls a listed domain can reach the inbox past the spam filter.
 - SES validates the Lambda action when the rule is created, so the rule must depend on the module
   (or `lambda_permission_id`) or the create fails with a permission error.
 - `receipt_rule_arn` can be written as a string before the rule exists; referencing the rule
@@ -182,7 +190,8 @@ sending a notice for an oversized message.
 - The routing parameter is a free Standard `String` holding destination addresses, which are
   private but not secret. It is limited to 4 KB.
 - Each message writes one JSON line: `forward_sent`, `forward_dropped` (with the failed verdicts),
-  `forward_unrouted` or `forward_too_large`. A metric filter on `forward_dropped` is the cheap way
+  `forward_unrouted` or `forward_too_large`, plus `forward_spam_excused` before a trusted sender's
+  spam `FAIL` is forwarded. A metric filter on `forward_dropped` is the cheap way
   to watch what the verdicts are discarding.
 - The pytest suite lives in `test/` and runs in CI when this module is affected:
   `uvx --python 3.13 pytest -q -p no:cacheprovider test` from the module directory.
