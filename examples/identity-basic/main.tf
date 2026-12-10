@@ -32,7 +32,7 @@ resource "aws_iam_role" "identity" {
 
 module "identity" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
-  version = "~> 2.7"
+  version = "2.57.0"
 
   name_prefix = local.prefix
 

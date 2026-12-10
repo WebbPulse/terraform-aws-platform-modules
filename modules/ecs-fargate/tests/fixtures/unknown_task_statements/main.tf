@@ -21,7 +21,7 @@ module "ecs" {
 
   tasks = {
     plan = {
-      image  = "example@sha256:aaaa"
+      image  = "example@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       cpu    = "512"
       memory = "1024"
 
@@ -35,7 +35,7 @@ module "ecs" {
     }
 
     apply = {
-      image  = "example@sha256:aaaa"
+      image  = "example@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       cpu    = "512"
       memory = "1024"
     }

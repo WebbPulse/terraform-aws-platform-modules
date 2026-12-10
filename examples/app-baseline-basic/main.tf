@@ -25,7 +25,7 @@ provider "aws" {
 
 module "app_baseline" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-baseline"
-  version = "~> 1.6"
+  version = "2.57.0"
 
   name                = local.prefix
   notification_emails = ["alerts@example.com"]

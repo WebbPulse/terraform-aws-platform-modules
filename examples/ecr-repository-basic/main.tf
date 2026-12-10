@@ -15,7 +15,7 @@ locals {
 
 module "registry" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ecr-repository"
-  version = "~> 1.8"
+  version = "2.57.0"
 
   name_prefix = local.prefix
 
@@ -81,7 +81,7 @@ resource "aws_lambda_function" "parts" {
   role          = aws_iam_role.parts.arn
   package_type  = "Image"
 
-  image_uri = "${module.registry.repository_urls["parts"]}:sha-0000000000000000000000000000000000000000"
+  image_uri = "${module.registry.repository_urls["parts"]}@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
   lifecycle {
     ignore_changes = [image_uri]

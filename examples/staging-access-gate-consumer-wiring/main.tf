@@ -54,12 +54,12 @@ resource "aws_lambda_function" "api" {
   function_name = "${local.prefix}-api"
   role          = "arn:aws:iam::111111111111:role/${local.prefix}-api"
   package_type  = "Image"
-  image_uri     = "111111111111.dkr.ecr.us-west-2.amazonaws.com/${local.prefix}-api:latest"
+  image_uri     = "111111111111.dkr.ecr.us-west-2.amazonaws.com/${local.prefix}-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 }
 
 module "staging_access_gate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "~> 2.50"
+  version = "2.57.0"
 
   count = local.staging_gate_enabled ? 1 : 0
 
@@ -74,7 +74,7 @@ module "staging_access_gate" {
 
 module "api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
-  version = "~> 2.50"
+  version = "2.57.0"
 
   name = "${local.prefix}-api"
 
@@ -104,7 +104,7 @@ module "api" {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "~> 2.50"
+  version = "2.57.0"
 
   name = "${local.prefix}-frontend"
 
@@ -128,7 +128,7 @@ module "frontend" {
 
 module "deploy_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "~> 2.50"
+  version = "2.57.0"
 
   role_name = "${local.prefix}-github-actions-deploy"
   subjects  = ["repo:WebbPulse/example:environment:staging"]

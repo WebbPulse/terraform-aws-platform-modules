@@ -104,7 +104,7 @@ locals {
 
 module "gate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "~> 1.4"
+  version = "2.57.0"
 
   count = var.staging_access_gate ? 1 : 0
 
@@ -119,7 +119,7 @@ module "gate" {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "~> 1.5"
+  version = "2.57.0"
 
   name = local.name
 

@@ -1,6 +1,6 @@
 module "config" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/operator-config"
-  version = "~> 2.30"
+  version = "2.57.0"
 
   name_prefix = "example-staging"
 }
