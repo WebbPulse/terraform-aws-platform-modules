@@ -1,0 +1,8 @@
+{
+  "name": "terraform-ci-node-test-deps",
+  "private": true,
+  "description": "Runtime dependencies the module Node tests load, installed in CI with npm ci.",
+  "dependencies": {
+    "@aws-sdk/client-ssm": "3.1188.0"
+  }
+}

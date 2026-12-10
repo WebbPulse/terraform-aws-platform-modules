@@ -78,10 +78,10 @@ jobs:
           python-version: "3.13"
 
       - name: pytest .github/scripts
-        run: uvx pytest -q .github/scripts/test_affected_modules.py
+        run: uvx pytest@9.2.0 -q .github/scripts/test_affected_modules.py
 
       - name: pytest module Lambda sources
-        run: uvx pytest -q -p no:cacheprovider modules/lambda-api/lambda
+        run: uvx pytest@9.2.0 -q -p no:cacheprovider modules/lambda-api/lambda
 
   validate:
     name: validate ${{ matrix.dir }}
@@ -158,8 +158,7 @@ jobs:
           node-version: "22"
 
       - name: Install the test dependencies
-        working-directory: modules/staging-access-gate
-        run: npm install --no-save --no-package-lock @aws-sdk/client-ssm
+        run: npm ci --prefix .github/node-test-deps --ignore-scripts --no-audit --no-fund
 
       - name: Render the CloudFront gate function
         working-directory: modules/staging-access-gate
@@ -167,6 +166,8 @@ jobs:
 
       - name: node test/run.js
         working-directory: modules/staging-access-gate
+        env:
+          NODE_PATH: ${{ github.workspace }}/.github/node-test-deps/node_modules
         run: node test/run.js
 
   python-tests:
@@ -187,7 +188,7 @@ jobs:
 
       - name: pytest test
         working-directory: modules/ses-forwarder
-        run: uvx pytest -q -p no:cacheprovider test
+        run: uvx pytest@9.2.0 -q -p no:cacheprovider test
 
   identity-authorizer-tests:
     name: identity authorizer tests
@@ -209,11 +210,17 @@ jobs:
     name: Lint workflows
     uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
 
+  dependency-pins:
+    name: Dependency pins
+    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
+    permissions:
+      contents: read
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [fmt, resolve, resolver-tests, validate, test, node-tests, identity-authorizer-tests, python-tests, workflow-lint]
+    needs: [fmt, resolve, resolver-tests, validate, test, node-tests, identity-authorizer-tests, python-tests, workflow-lint, dependency-pins]
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was deliberately skipped
@@ -226,7 +233,7 @@ jobs:
             echo "::error::at least one upstream job did not succeed"
             exit 1
           fi
-          for required in fmt resolve resolver-tests identity-authorizer-tests workflow-lint; do
+          for required in fmt resolve resolver-tests identity-authorizer-tests workflow-lint dependency-pins; do
             result="$(echo "$RESULTS" | jq -r --arg job "$required" '.[$job].result')"
             if [ "$result" != "success" ]; then
               echo "::error::$required did not succeed: $result"
