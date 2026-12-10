@@ -89,7 +89,8 @@ resource "aws_cloudwatch_metric_alarm" "runs_start_latency" {
 }
 
 module "status" {
-  source = "../../modules/status-page"
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/status-page"
+  version = "2.58.0"
 
   name  = local.name
   title = "Example status"
