@@ -85,6 +85,13 @@ Each `sqs_event_sources` entry takes `queue_arn` (required), and optionally `kms
 `enabled` (`true`). The map key names the mapping in state, so renaming it destroys one mapping and
 creates another.
 
+Both maps also take `function_name` and `function_qualifier`, both `null` by default, which retarget
+one mapping, for example onto a `lambda-api` worker alias during a cutover. Left null, the mapping
+invokes this function's unqualified ARN as it always has. A `function_qualifier` alone targets an
+alias or version of this function; with `function_name` it is appended as `name:qualifier`, and a
+`function_name` that is already a qualified ARN rejects a qualifier. Changing either is an in place
+update of the same mapping, so its UUID, its stream checkpoint and its queue redrive state survive.
+
 Each `dynamodb_stream_event_sources` entry takes `stream_arn` (required), and optionally
 `batch_size` (`100`), `starting_position` (`"LATEST"`), `maximum_batching_window_in_seconds` (`0`),
 `filter_patterns` (`[]`), `bisect_batch_on_function_error` (`true`), `maximum_retry_attempts`
@@ -233,5 +240,14 @@ dynamodb_stream_event_sources = {
   inline policy, and `APP_EVENTS_PATH` and `AWS_LWA_PASS_THROUGH_PATH` join the environment, which is
   an in place function update. Delete the matching grants from the hand written runtime policy in the
   same change.
+- **Retargeting a mapping keeps its position; the target's role must already read the source.**
+  Setting `function_name` or `function_qualifier` on an existing entry plans as an in place update of
+  `function_name`, never a replace, so a stream consumer moving onto a `lambda-api` worker alias
+  resumes from its checkpoint instead of replaying from `TRIM_HORIZON`. Lambda reads the source with
+  the target function's execution role, so grant that role the stream or queue in an earlier apply.
+  This module keeps attaching its own role's grant while the entry exists. To retire this function
+  afterwards, move the mapping into a `lambda-event-source` instance with a `moved` block from
+  `module.<name>.aws_lambda_event_source_mapping.dynamodb_stream["<key>"]` (or `.sqs["<key>"]`)
+  before removing the entry, so the mapping is not destroyed.
 - Terraform cannot express a `depends_on` from inside a module to a resource in the caller. Put the
   `depends_on` on the module block instead when a greenfield apply needs the ordering.

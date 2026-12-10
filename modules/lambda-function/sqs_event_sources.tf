@@ -2,7 +2,7 @@ resource "aws_lambda_event_source_mapping" "sqs" {
   for_each = var.sqs_event_sources
 
   event_source_arn = each.value.queue_arn
-  function_name    = aws_lambda_function.this.arn
+  function_name    = local.sqs_event_source_function_targets[each.key]
   enabled          = each.value.enabled
 
   batch_size                         = each.value.batch_size

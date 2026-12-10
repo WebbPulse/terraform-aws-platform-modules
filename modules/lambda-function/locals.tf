@@ -49,6 +49,14 @@ locals {
     for key, source in var.sqs_event_sources : key => split(":", source.queue_arn)[3]
   }
 
+  sqs_event_source_function_targets = {
+    for key, source in var.sqs_event_sources : key => (
+      source.function_qualifier == null
+      ? coalesce(source.function_name, aws_lambda_function.this.arn)
+      : "${coalesce(source.function_name, aws_lambda_function.this.arn)}:${source.function_qualifier}"
+    )
+  }
+
   sqs_event_source_batching_windows = {
     for key, source in var.sqs_event_sources : key => coalesce(source.maximum_batching_window_seconds, source.maximum_batching_window_in_seconds, 5)
   }
@@ -87,6 +95,14 @@ locals {
         ],
       )
     })
+  }
+
+  dynamodb_stream_event_source_function_targets = {
+    for key, source in var.dynamodb_stream_event_sources : key => (
+      source.function_qualifier == null
+      ? coalesce(source.function_name, aws_lambda_function.this.arn)
+      : "${coalesce(source.function_name, aws_lambda_function.this.arn)}:${source.function_qualifier}"
+    )
   }
 
   dynamodb_stream_event_source_regions = {

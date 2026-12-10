@@ -395,10 +395,19 @@ variable "sqs_event_sources" {
       filter_criteria                    list of filter pattern objects, encoded with jsonencode
       maximum_concurrency                scaling_config maximum concurrency, 2 to 1000, null to omit
       enabled                            whether the mapping polls, true by default
+      function_name                      function the mapping invokes, null for this function
+      function_qualifier                 alias or version appended as name:qualifier, null for none
 
     A batch_size above 10 requires maximum_batching_window_seconds to be at least 1, which is the
     service's own rule rather than this module's, and is validated here so the failure lands at plan
     rather than on the CreateEventSourceMapping call.
+
+    function_name and function_qualifier retarget the mapping, for example onto a lambda-api worker
+    alias during a cutover. Changing either is an in place UpdateEventSourceMapping on the same
+    mapping, so its UUID and its position in the source survive. Both null, the default, invoke this
+    function's unqualified ARN, exactly as before they existed. A qualifier alone targets an alias or
+    version of this function. Lambda reads the source with the target function's execution role, so
+    grant that role the source first; the inline policy this module attaches covers its own role only.
   EOT
 
   type = map(object({
@@ -411,6 +420,8 @@ variable "sqs_event_sources" {
     filter_criteria                    = optional(list(any), [])
     maximum_concurrency                = optional(number)
     enabled                            = optional(bool, true)
+    function_name                      = optional(string)
+    function_qualifier                 = optional(string)
   }))
   default = {}
 
@@ -486,6 +497,30 @@ variable "sqs_event_sources" {
     ])
     error_message = "ReportBatchItemFailures is the only function response type SQS accepts; leave the list empty to opt out of partial batch responses entirely."
   }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.sqs_event_sources :
+      source.function_name != ""
+    ])
+    error_message = "sqs_event_sources function_name must not be empty. Leave it null to invoke this function."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.sqs_event_sources :
+      source.function_qualifier == null || can(regex("^(\\$LATEST|[A-Za-z0-9_-]{1,128})$", coalesce(source.function_qualifier, "-")))
+    ])
+    error_message = "sqs_event_sources function_qualifier must be an alias name, a version number or $LATEST: up to 128 letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.sqs_event_sources :
+      source.function_qualifier == null || !can(regex(":function:[^:]+:[^:]+$", coalesce(source.function_name, "-")))
+    ])
+    error_message = "A sqs_event_sources entry's function_name is already a qualified ARN, so function_qualifier would qualify it twice. Set one or the other."
+  }
 }
 
 variable "dynamodb_stream_event_sources" {
@@ -512,10 +547,19 @@ variable "dynamodb_stream_event_sources" {
       maximum_record_age_in_seconds      discard a record older than this, 60 to 604800, -1 for unlimited
       on_failure_destination_arn         SQS queue or SNS topic a discarded batch's metadata goes to
       enabled                            whether the mapping reads, true by default
+      function_name                      function the mapping invokes, null for this function
+      function_qualifier                 alias or version appended as name:qualifier, null for none
 
     A stream ARN carries the table's stream label, so it ends in /stream/<timestamp> rather than
     naming the table alone. A table ARN in its place is rejected here, because
     CreateEventSourceMapping would reject it on the create call instead.
+
+    function_name and function_qualifier retarget the mapping, for example onto a lambda-api worker
+    alias during a cutover. Changing either is an in place UpdateEventSourceMapping on the same
+    mapping, so its UUID and its position in the source survive. Both null, the default, invoke this
+    function's unqualified ARN, exactly as before they existed. A qualifier alone targets an alias or
+    version of this function. Lambda reads the source with the target function's execution role, so
+    grant that role the source first; the inline policy this module attaches covers its own role only.
   EOT
 
   type = map(object({
@@ -529,6 +573,8 @@ variable "dynamodb_stream_event_sources" {
     maximum_record_age_in_seconds      = optional(number)
     on_failure_destination_arn         = optional(string)
     enabled                            = optional(bool, true)
+    function_name                      = optional(string)
+    function_qualifier                 = optional(string)
   }))
   default = {}
 
@@ -605,6 +651,30 @@ variable "dynamodb_stream_event_sources" {
       source.on_failure_destination_arn == null || can(regex("^arn:aws[a-z-]*:(sqs|sns):[a-z0-9-]+:[0-9]{12}:.+$", coalesce(source.on_failure_destination_arn, "")))
     ])
     error_message = "dynamodb_stream_event_sources on_failure_destination_arn must be an SQS queue ARN or an SNS topic ARN. Those are the only two destinations a stream event source mapping accepts for a discarded batch."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.dynamodb_stream_event_sources :
+      source.function_name != ""
+    ])
+    error_message = "dynamodb_stream_event_sources function_name must not be empty. Leave it null to invoke this function."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.dynamodb_stream_event_sources :
+      source.function_qualifier == null || can(regex("^(\\$LATEST|[A-Za-z0-9_-]{1,128})$", coalesce(source.function_qualifier, "-")))
+    ])
+    error_message = "dynamodb_stream_event_sources function_qualifier must be an alias name, a version number or $LATEST: up to 128 letters, digits, hyphens and underscores."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, source in var.dynamodb_stream_event_sources :
+      source.function_qualifier == null || !can(regex(":function:[^:]+:[^:]+$", coalesce(source.function_name, "-")))
+    ])
+    error_message = "A dynamodb_stream_event_sources entry's function_name is already a qualified ARN, so function_qualifier would qualify it twice. Set one or the other."
   }
 }
 
