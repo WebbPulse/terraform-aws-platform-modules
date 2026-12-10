@@ -242,6 +242,8 @@ locals {
 
   users_stream_function_name = var.identity_function_qualifier == null || var.identity_function_name == null ? var.identity_function_name : "${var.identity_function_name}:${var.identity_function_qualifier}"
 
+  attach_identity_role_policies = var.attach_role_policies && var.attach_identity_role_policies
+
   additional_identity_role_grants = ["tables", "signing", "mfa"]
 
   additional_roles_by_grant = {

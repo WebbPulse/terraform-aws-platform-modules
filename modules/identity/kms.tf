@@ -63,7 +63,7 @@ data "aws_iam_policy_document" "signing_key" {
 }
 
 resource "aws_iam_role_policy" "identity_signing" {
-  count = var.attach_role_policies ? 1 : 0
+  count = local.attach_identity_role_policies ? 1 : 0
 
   name   = "identity-signing"
   role   = var.identity_role_name
@@ -137,7 +137,7 @@ data "aws_iam_policy_document" "mfa_key" {
 }
 
 resource "aws_iam_role_policy" "identity_mfa" {
-  count = var.attach_role_policies && local.mfa_key_exists ? 1 : 0
+  count = local.attach_identity_role_policies && local.mfa_key_exists ? 1 : 0
 
   name   = "identity-mfa"
   role   = var.identity_role_name
