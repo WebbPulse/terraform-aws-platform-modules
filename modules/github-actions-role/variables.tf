@@ -9,7 +9,7 @@ variable "role_name" {
 }
 
 variable "role_path" {
-  description = "IAM path of the role. Changing it replaces the role."
+  description = "IAM path of the role. Changing it replaces the role, and the replacement is created before the old role is deleted; IAM role names are unique regardless of path, so change role_name in the same apply."
   type        = string
   default     = "/"
 

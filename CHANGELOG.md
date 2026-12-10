@@ -7,6 +7,30 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.63.0
+
+Targets 2.63.0.
+
+### `github-actions-role`: keep every grant live while statements move to presets
+
+**No plan change** for existing consumers; the change is in apply ordering only (PLAT-439).
+Moving the last statement out of `policy_statements` into a preset such as `codeartifact_read = {}`
+takes the inline policy from count 1 to 0. Terraform did not order that delete after the new preset
+policy and attachment; it ordered the preset policy's creation after the delete, so the role lost
+the moved grant for the length of the apply. CarModPicker #823 hit it: a CI job in that window got
+`AccessDeniedException` on `codeartifact:GetAuthorizationToken` and release PR #821 went red. The
+inline policy now has `create_before_destroy`, which makes its delete wait for the new attachments.
+A partial move, where the inline policy shrinks but remains, was already ordered by the existing
+`depends_on` and stays that way.
+
+A consumer still carrying preset-covered statements inline can bump and move in one apply,
+provided its workspace has applied on 2.52.0 or later, which records the inline policy's dependency
+on the attachments. A workspace last applied on an older release should take the bump alone first.
+
+`create_before_destroy` carries over to the role and the managed policies the inline policy depends
+on. IAM names are unique regardless of path, so changing only `role_path` now fails with
+`EntityAlreadyExists`; change `role_name` in the same apply.
+
 ## 2.62.0
 
 Targets 2.62.0.
@@ -40,22 +64,9 @@ changes.
 
 ## 2.60.0
 
-Targets 2.60.0.
-
-### `stripe-billing`: new module, a product's Stripe account as code
-
-**No plan change** for existing consumers; this is a new module (PLAT-403). It manages one product
-and environment's Stripe objects through Stripe's own provider, `stripe/stripe` pinned at `0.4.0`:
-products, prices (flat, tiered graduated or volume, and metered against a billing meter, with
-`transform_quantity`), billing meters, the webhook endpoint, a named customer portal configuration
-and manual tax rates. It pairs with `tenant-foundation`: the endpoint registers at its
-`stripe_webhook_url`, and the signing secret Stripe returns at creation is written write-only into
-its SSM parameter with `overwrite`, ignoring the description and tags tenant-foundation owns. A
-`live_mode` postcondition on the endpoint refuses a key in the wrong mode. Prices are created before
-their replacement is archived and take over the lookup key atomically. The README carries the
-two-key pattern (a Terraform key and a runtime key, both restricted, per product per environment,
-moved from 1Password through stdin) and what stays dashboard-only. The module needs Terraform 1.11
-or later for write-only arguments.
+`stripe-billing`: new module, one product and environment's Stripe account as code through
+`stripe/stripe` 0.4.0, paired with `tenant-foundation` for the webhook secret (PLAT-403). No plan
+change.
 
 ## 2.59.0
 

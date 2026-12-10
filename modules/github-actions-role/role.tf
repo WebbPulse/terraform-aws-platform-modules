@@ -74,6 +74,8 @@ resource "aws_iam_role_policy" "this" {
   ]
 
   lifecycle {
+    create_before_destroy = true
+
     precondition {
       condition     = length(local.inline_policy_document) <= local.inline_policy_size_limit
       error_message = "The inline policy renders to ${length(local.inline_policy_document)} characters, over IAM's ${local.inline_policy_size_limit} character inline limit. Move statements into managed_statements, or into a consumer-owned policy passed through additional_policy_arns."
