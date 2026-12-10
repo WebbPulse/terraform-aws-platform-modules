@@ -109,7 +109,8 @@ not start with `ey`, which is where a JWT header begins.
 | `origin_request_policy_id_all_viewer_except_host_header` | AWS managed AllViewerExceptHostHeader policy id |
 | `identity_jwt_enforced` | Whether the authorizer additionally requires an identity access token |
 | `identity_jwt_route_keys` | The route keys it requires a token on, sorted; empty when nothing is enforced |
-| `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only |
+| `authorizer_function_arn` | Unqualified ARN of the authorizer Lambda, whose package carries `identity_jwt_config.json` |
+| `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters and the authorizer's identity route config: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only, and `lambda:GetFunction` on the unqualified authorizer ARN |
 | `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes, without the origin verify secret |
 
 ## Wiring a CI role and `spa-frontend`

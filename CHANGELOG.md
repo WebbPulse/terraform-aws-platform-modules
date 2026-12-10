@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.64.0
+
+Targets 2.64.0.
+
+### `staging-access-gate`: let e2e roles read the authorizer's identity route config
+
+**No plan change** inside the module (PLAT-446). `ci_reader_policy_statements` gains a third
+statement, `ReadGateAuthorizerPackage`, granting `lambda:GetFunction` on the unqualified ARN of the
+gate's own authorizer, `<name>-access-gate-authorizer`, and nothing else: no `:*` qualifier, no
+wildcard. webbpulse 0.131.0 falls back to that call when `E2E_IDENTITY_ROUTE_KEYS` is unset, and
+reads `identity_jwt_config.json` from the presigned package URL it returns, which needs no S3
+grant. With it, `test_authorizer_matches_the_operation` runs on staging instead of skipping. A new
+`authorizer_function_arn` output exposes the same ARN for products that hand-write their gate
+grants.
+
+A consumer that concatenates the output into its deploy or e2e role sees one in-place update of
+that role's inline policy. A consumer whose policy already has a statement with the Sid
+`ReadGateAuthorizerPackage` must rename it before bumping.
+
 ## 2.63.0
 
 Targets 2.63.0.
@@ -48,19 +67,8 @@ with no object behind it gets the not-found page.
 
 ## 2.61.0
 
-Targets 2.61.0.
-
-### `dynamodb-tables`: global secondary indexes in the `tables` output
-
-**No plan change** for existing consumers (PLAT-426). Each value of the `tables` output gains a
-`global_secondary_indexes` field: every index on the table, sorted by name, as
-`{ name, hash_key, range_key, projection_type, non_key_attributes }`, known at plan time so a
-consumer's `terraform test` can assert each index's keys and projection instead of parsing
-`dynamodb.tf` as text. `range_key` is null on an index without a sort key and `non_key_attributes`
-is a sorted list on an `INCLUDE` index, null otherwise. The resource's `global_secondary_index`
-blocks and the output are built from one normalised list, so they cannot disagree; the blocks are a
-set, so reordering them changes nothing in the plan. The field is additive and no existing output
-changes.
+`dynamodb-tables`: each `tables` output value gains `global_secondary_indexes`, every index's keys
+and projection known at plan time for `terraform test` (PLAT-426). No plan change.
 
 ## 2.60.0
 

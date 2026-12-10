@@ -116,6 +116,12 @@ locals {
         StringEquals = { "kms:ViaService" = ["ssm.${local.region}.amazonaws.com"] }
       }
     },
+    {
+      sid       = "ReadGateAuthorizerPackage"
+      actions   = ["lambda:GetFunction"]
+      resources = [aws_lambda_function.authorizer.arn]
+      condition = null
+    },
   ]
 
   spa_frontend_access_gate = {
