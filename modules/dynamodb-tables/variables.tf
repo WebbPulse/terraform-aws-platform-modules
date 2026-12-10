@@ -25,6 +25,9 @@ variable "tables" {
       ttl_attribute  attribute holding the expiry epoch seconds, or null for no TTL.
       point_in_time_recovery  per-table override of the module-wide point_in_time_recovery
                   input. null takes the module-wide value.
+      recovery_period_in_days  per-table PITR recovery window in days, 1 to 35. null leaves
+                  the AWS default of 35. Only valid on a table whose point-in-time recovery is on
+                  after the module-wide default is applied.
       deletion_protection  per-table override of the module-wide deletion_protection input.
                   null takes the module-wide value.
       stream_view_type  per-table stream: KEYS_ONLY, NEW_IMAGE, OLD_IMAGE or
@@ -51,11 +54,12 @@ variable "tables" {
       read_capacity      = optional(number)
       write_capacity     = optional(number)
     })), [])
-    ttl_attribute          = optional(string)
-    point_in_time_recovery = optional(bool)
-    deletion_protection    = optional(bool)
-    stream_view_type       = optional(string)
-    tags                   = optional(map(string), {})
+    ttl_attribute           = optional(string)
+    point_in_time_recovery  = optional(bool)
+    recovery_period_in_days = optional(number)
+    deletion_protection     = optional(bool)
+    stream_view_type        = optional(string)
+    tags                    = optional(map(string), {})
   }))
 
   validation {
@@ -135,6 +139,23 @@ variable "tables" {
       contains(["KEYS_ONLY", "NEW_IMAGE", "OLD_IMAGE", "NEW_AND_OLD_IMAGES"], coalesce(t.stream_view_type, "KEYS_ONLY"))
     ])
     error_message = "A table's stream_view_type must be KEYS_ONLY, NEW_IMAGE, OLD_IMAGE or NEW_AND_OLD_IMAGES."
+  }
+
+  validation {
+    condition = alltrue([
+      for t in var.tables : t.recovery_period_in_days == null ||
+      (floor(coalesce(t.recovery_period_in_days, 0)) == coalesce(t.recovery_period_in_days, 0) &&
+      coalesce(t.recovery_period_in_days, 0) >= 1 && coalesce(t.recovery_period_in_days, 0) <= 35)
+    ])
+    error_message = "A table's recovery_period_in_days must be a whole number from 1 to 35."
+  }
+
+  validation {
+    condition = alltrue([
+      for t in var.tables : t.recovery_period_in_days == null ||
+      coalesce(t.point_in_time_recovery, var.point_in_time_recovery)
+    ])
+    error_message = "A table may set recovery_period_in_days only when its point-in-time recovery is on, from its own point_in_time_recovery or the module-wide default."
   }
 }
 

@@ -54,7 +54,8 @@ resource "aws_dynamodb_table" "this" {
   }
 
   point_in_time_recovery {
-    enabled = coalesce(each.value.point_in_time_recovery, var.point_in_time_recovery)
+    enabled                 = coalesce(each.value.point_in_time_recovery, var.point_in_time_recovery)
+    recovery_period_in_days = each.value.recovery_period_in_days
   }
 
   dynamic "server_side_encryption" {
