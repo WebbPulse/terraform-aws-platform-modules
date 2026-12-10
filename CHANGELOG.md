@@ -7,6 +7,19 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.59.0
+
+Targets 2.59.0.
+
+### `ses-forwarder`: excuse SES spam verdicts for authenticated trusted senders
+
+**Plan change for every consumer:** one in-place update of the forwarder Lambda function (new code
+and an added `TRUSTED_SENDER_DOMAINS` environment variable, empty by default), nothing else (PLAT-406). SES's spam filter dropped Microsoft's verification-code
+mail although it passed SPF, DKIM and DMARC. With `trusted_sender_domains` set, a spam `FAIL` is
+excused only when it is the sole failed verdict, DMARC passes, and the single From address is on a
+listed domain or one of its subdomains; the function logs `forward_spam_excused` and forwards it.
+Virus and DMARC failures always drop, and an empty list keeps the old behaviour.
+
 ## 2.58.0
 
 Targets 2.58.0.
@@ -136,25 +149,8 @@ window in which a deleted row stays recoverable without a hand-written table res
 
 ## 2.56.0
 
-Targets 2.56.0.
-
-### `tenant-foundation`: the pooled tenant key and the KEK store
-
-**Plan change for consumers of 2.55.0:** adds one `aws_kms_key`, one `aws_kms_alias`, one
-`aws_dynamodb_table`, one `aws_iam_policy` and one attachment per `key_service_role_names` role
-(PLAT-244), built to Tyler's pooled-key decision on PLAT-241 (2026-12-09).
-
-- Exactly one symmetric KMS key per product and environment, `alias/<product>-<environment>/tenant`,
-  rotation off, 30-day deletion window, `prevent_destroy`.
-- An on-demand key-store table `<product>-<environment>-tenant-keys` keyed on `pk` and `sk`, holding
-  each org's wrapped KEK at `<org_id>#KEK`, with PITR at a 7-day recovery period, deletion protection
-  on, no backups and the tag `webbpulse:backup = never`. Deleting an org's items crypto-shreds it.
-- A key-service policy `<product>-<environment>-tenant-keys`: `kms:GenerateDataKeyWithoutPlaintext`
-  and `kms:Decrypt` on the pooled key under `kms:EncryptionContext:product = <product>` with an
-  `org_id`, `kms:RotateKeyOnDemand` on it, and `PutItem`, `GetItem`, `Query` and `DeleteItem` on the
-  key store. No key creation, alias or key deletion grants.
-
-At rest the key costs $1/month; the table costs cents of storage and PITR.
+`tenant-foundation`: the pooled per-product tenant KMS key, the KEK key-store table and the
+key-service policy (PLAT-244). Plan change: adds the key, alias, table, policy and attachments.
 
 ## 2.55.0
 

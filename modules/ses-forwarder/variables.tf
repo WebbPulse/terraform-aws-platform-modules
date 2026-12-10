@@ -141,6 +141,17 @@ variable "max_message_bytes" {
   }
 }
 
+variable "trusted_sender_domains" {
+  description = "From domains whose SES spam FAIL is excused when the message passes DMARC, so authenticated transactional mail such as vendor verification codes is forwarded. A subdomain of a listed domain matches. Virus and DMARC failures always drop. Empty excuses nothing."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for domain in var.trusted_sender_domains : can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", domain))])
+    error_message = "trusted_sender_domains must hold lowercase domain names such as example.com, without a leading @ or dot."
+  }
+}
+
 variable "receipt_rule_arn" {
   description = "ARN of the receipt rule allowed to invoke the function. Null allows any receipt rule in this account."
   type        = string

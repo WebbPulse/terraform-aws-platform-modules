@@ -1,8 +1,9 @@
 """Forward mail received by SES to external mailboxes such as Gmail.
 
 SES receiving writes the raw message to S3 and then invokes this function. The
-function drops anything SES judged spam, a virus or a DMARC failure, maps each
-receipt recipient to its destinations through a routing document read from SSM,
+function drops anything SES judged spam, a virus or a DMARC failure, except
+that a spam verdict is excused for a DMARC-authenticated sender on a configured
+trusted domain. It maps each receipt recipient to its destinations through a routing document read from SSM,
 rewrites the headers so the forward is sent from a verified address on the
 forwarding domain, and sends it with SES v2 raw content.
 
@@ -31,7 +32,10 @@ logger: logging.Logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 type VerdictName = Literal["spamVerdict", "virusVerdict", "dmarcVerdict"]
+type ReceiptVerdictName = Literal["spamVerdict", "virusVerdict", "spfVerdict", "dkimVerdict", "dmarcVerdict"]
 type Outcome = Literal["dropped", "unrouted", "forwarded", "too_large"]
+
+CommonHeaders = TypedDict("CommonHeaders", {"from": list[str]}, total=False)
 
 VERDICTS: tuple[VerdictName, ...] = ("spamVerdict", "virusVerdict", "dmarcVerdict")
 DROPPED_HEADERS: frozenset[str] = frozenset({"from", "return-path", "sender", "message-id", "dkim-signature"})
@@ -64,6 +68,7 @@ class Mail(TypedDict):
     messageId: str
     source: NotRequired[str]
     destination: NotRequired[list[str]]
+    commonHeaders: NotRequired[CommonHeaders]
 
 
 class SesRecord(TypedDict):
@@ -239,6 +244,7 @@ class Config:
         configuration_set: SES configuration set to send through, or None.
         max_message_bytes: Largest rewritten message that is forwarded whole.
         routes_ttl_seconds: How long a container reuses the routing document it read.
+        trusted_sender_domains: Lowercased From domains whose spam verdict is excused when DMARC passes.
     """
 
     bucket: str
@@ -249,6 +255,7 @@ class Config:
     configuration_set: str | None = None
     max_message_bytes: int = SES_V2_MAX_MESSAGE_BYTES
     routes_ttl_seconds: int = 60
+    trusted_sender_domains: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
@@ -273,6 +280,7 @@ class Config:
             configuration_set=env.get("CONFIGURATION_SET_NAME") or None,
             max_message_bytes=int(env.get("MAX_MESSAGE_BYTES", SES_V2_MAX_MESSAGE_BYTES)),
             routes_ttl_seconds=int(env.get("ROUTES_TTL_SECONDS", "60")),
+            trusted_sender_domains=parse_domains(env.get("TRUSTED_SENDER_DOMAINS", "")),
         )
 
 
@@ -391,6 +399,91 @@ class RoutingCache:
         self._name = name
         self._expires = now + ttl_seconds
         return value
+
+
+def parse_domains(text: str) -> tuple[str, ...]:
+    """Split a comma separated domain list into lowercased domains.
+
+    Args:
+        text: Domains separated by commas; blanks and surrounding whitespace are ignored.
+
+    Returns:
+        The domains, lowercased, in order.
+    """
+    return tuple(domain for part in text.split(",") if (domain := part.strip().lower().rstrip(".")))
+
+
+def verdict_status(receipt: Receipt, name: ReceiptVerdictName) -> str:
+    """The uppercased status of one receipt verdict.
+
+    Args:
+        receipt: The `receipt` object of the SES event record.
+        name: The verdict to read.
+
+    Returns:
+        The status, such as `PASS` or `FAIL`, or an empty string when SES sent none.
+    """
+    verdict = receipt.get(name)
+    return "" if verdict is None else verdict.get("status", "").upper()
+
+
+def sender_domain(mail: Mail) -> str | None:
+    """The domain of the message's single From address, as SES parsed it.
+
+    Args:
+        mail: The `mail` object of the SES event record.
+
+    Returns:
+        The lowercased domain, or None when the From header is missing, lists several
+        addresses, or carries no domain.
+    """
+    senders = mail.get("commonHeaders", {}).get("from", [])
+    if len(senders) != 1:
+        return None
+    addresses = email.utils.getaddresses(senders)
+    if len(addresses) != 1:
+        return None
+    local, at, domain = addresses[0][1].rpartition("@")
+    domain = domain.strip().lower().rstrip(".")
+    if not local or not at or not domain:
+        return None
+    return domain
+
+
+def domain_is_trusted(domain: str, trusted: Iterable[str]) -> bool:
+    """Whether a domain is a trusted domain or a subdomain of one.
+
+    Args:
+        domain: The lowercased sender domain.
+        trusted: Lowercased trusted domains.
+
+    Returns:
+        True when the domain equals a trusted domain or ends in `.<trusted>`.
+    """
+    return any(domain == entry or domain.endswith(f".{entry}") for entry in trusted)
+
+
+def spam_verdict_excused(receipt: Receipt, mail: Mail, trusted: Sequence[str]) -> str | None:
+    """Decide whether a spam FAIL may be overridden for an authenticated trusted sender.
+
+    DMARC passes only when SPF or DKIM passes for a domain aligned with the From
+    domain, so a DMARC PASS proves the From domain sent the message. A spam verdict
+    is excused only for such a sender whose From domain is on the trusted list.
+
+    Args:
+        receipt: The `receipt` object of the SES event record.
+        mail: The `mail` object of the SES event record.
+        trusted: Lowercased trusted sender domains; empty excuses nothing.
+
+    Returns:
+        The trusted sender domain when the spam verdict is excused, otherwise None.
+    """
+    if not trusted or verdict_status(receipt, "dmarcVerdict") != "PASS":
+        return None
+    domain = sender_domain(mail)
+    if domain is None or not domain_is_trusted(domain, trusted):
+        return None
+    return domain
 
 
 def failed_verdicts(receipt: Receipt) -> list[str]:
@@ -689,6 +782,9 @@ def forward(event: SesEvent, config: Config, s3: S3Client, ses: SesClient, ssm: 
     source = mail.get("source", "")
 
     failed = failed_verdicts(receipt)
+    if failed == ["spamVerdict"] and (domain := spam_verdict_excused(receipt, mail, config.trusted_sender_domains)):
+        log("forward_spam_excused", message_id=message_id, source=source, recipients=recipients, sender_domain=domain)
+        failed = []
     if failed:
         log("forward_dropped", message_id=message_id, source=source, recipients=recipients, failed=failed)
         return {"disposition": "CONTINUE", "outcome": "dropped", "failed": failed}

@@ -135,6 +135,7 @@ resource "aws_lambda_function" "this" {
       FROM_LABEL             = var.from_label
       CONFIGURATION_SET_NAME = var.configuration_set_name == null ? "" : var.configuration_set_name
       MAX_MESSAGE_BYTES      = tostring(var.max_message_bytes)
+      TRUSTED_SENDER_DOMAINS = join(",", var.trusted_sender_domains)
     }
   }
 
