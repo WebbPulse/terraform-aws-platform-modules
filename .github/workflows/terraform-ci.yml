@@ -106,13 +106,63 @@ jobs:
       - name: Point registry module sources at this checkout
         run: python3 .github/scripts/local_module_override.py "${{ matrix.dir }}" .
 
+      - name: Restore the Terraform provider cache
+        id: provider-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-plugin-cache
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/.terraform.lock.hcl') }}
+
       - name: terraform init
         working-directory: ${{ matrix.dir }}
-        run: terraform init -backend=false -input=false -no-color
+        env:
+          TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/terraform-plugin-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          case "$(uname -m)" in
+            x86_64) platform=linux_amd64 ;;
+            aarch64 | arm64) platform=linux_arm64 ;;
+            *) platform="linux_$(uname -m)" ;;
+          esac
+          cached=()
+          if [ -f .terraform.lock.hcl ]; then
+            while read -r address version; do
+              if [ -d "$TF_PLUGIN_CACHE_DIR/$address/$version/$platform" ]; then
+                cached+=("\"$address\"")
+              fi
+            done < <(awk '/^provider "/ { gsub(/"/, "", $2); address = $2 } /^  version *=/ { gsub(/"/, "", $3); print address, $3 }' .terraform.lock.hcl)
+          fi
+          if [ "${#cached[@]}" -gt 0 ]; then
+            patterns="$(IFS=,; echo "${cached[*]}")"
+            export TF_CLI_CONFIG_FILE="$RUNNER_TEMP/terraform-provider-mirror.tfrc"
+            printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = [%s]\n  }\n  direct {\n    exclude = [%s]\n  }\n}\n' \
+              "$TF_PLUGIN_CACHE_DIR" "$patterns" "$patterns" > "$TF_CLI_CONFIG_FILE"
+          fi
+          transient='request failed after [0-9]+ attempts|could not connect to|connection (refused|reset|timed out)|no such host|could not resolve host|temporary failure in name resolution|i/o timeout|tls handshake timeout|context deadline exceeded|client\.timeout exceeded|unexpected eof|too many requests|internal server error|bad gateway|service unavailable|gateway timeout'
+          for delay in 10 30 final; do
+            if output="$(terraform init -backend=false -input=false -no-color 2>&1)"; then
+              echo "$output"
+              exit 0
+            fi
+            echo "$output"
+            if [ "$delay" = final ] || ! grep -Eiq "$transient" <<<"$output"; then
+              exit 1
+            fi
+            echo "::warning::terraform init failed on a registry or network error; retrying in ${delay}s"
+            sleep "$delay"
+          done
 
       - name: terraform validate
         working-directory: ${{ matrix.dir }}
         run: terraform validate -no-color
+
+      - name: Save the Terraform provider cache
+        if: ${{ !cancelled() && steps.provider-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-plugin-cache
+          key: ${{ steps.provider-cache.outputs.cache-primary-key }}
 
   test:
     name: test ${{ matrix.dir }}
@@ -134,13 +184,63 @@ jobs:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
+      - name: Restore the Terraform provider cache
+        id: provider-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-plugin-cache
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/.terraform.lock.hcl') }}
+
       - name: terraform init
         working-directory: ${{ matrix.dir }}
-        run: terraform init -backend=false -input=false -no-color
+        env:
+          TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/terraform-plugin-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          case "$(uname -m)" in
+            x86_64) platform=linux_amd64 ;;
+            aarch64 | arm64) platform=linux_arm64 ;;
+            *) platform="linux_$(uname -m)" ;;
+          esac
+          cached=()
+          if [ -f .terraform.lock.hcl ]; then
+            while read -r address version; do
+              if [ -d "$TF_PLUGIN_CACHE_DIR/$address/$version/$platform" ]; then
+                cached+=("\"$address\"")
+              fi
+            done < <(awk '/^provider "/ { gsub(/"/, "", $2); address = $2 } /^  version *=/ { gsub(/"/, "", $3); print address, $3 }' .terraform.lock.hcl)
+          fi
+          if [ "${#cached[@]}" -gt 0 ]; then
+            patterns="$(IFS=,; echo "${cached[*]}")"
+            export TF_CLI_CONFIG_FILE="$RUNNER_TEMP/terraform-provider-mirror.tfrc"
+            printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = [%s]\n  }\n  direct {\n    exclude = [%s]\n  }\n}\n' \
+              "$TF_PLUGIN_CACHE_DIR" "$patterns" "$patterns" > "$TF_CLI_CONFIG_FILE"
+          fi
+          transient='request failed after [0-9]+ attempts|could not connect to|connection (refused|reset|timed out)|no such host|could not resolve host|temporary failure in name resolution|i/o timeout|tls handshake timeout|context deadline exceeded|client\.timeout exceeded|unexpected eof|too many requests|internal server error|bad gateway|service unavailable|gateway timeout'
+          for delay in 10 30 final; do
+            if output="$(terraform init -backend=false -input=false -no-color 2>&1)"; then
+              echo "$output"
+              exit 0
+            fi
+            echo "$output"
+            if [ "$delay" = final ] || ! grep -Eiq "$transient" <<<"$output"; then
+              exit 1
+            fi
+            echo "::warning::terraform init failed on a registry or network error; retrying in ${delay}s"
+            sleep "$delay"
+          done
 
       - name: terraform test
         working-directory: ${{ matrix.dir }}
         run: terraform test -no-color
+
+      - name: Save the Terraform provider cache
+        if: ${{ !cancelled() && steps.provider-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-plugin-cache
+          key: ${{ steps.provider-cache.outputs.cache-primary-key }}
 
   node-tests:
     name: node tests staging-access-gate
