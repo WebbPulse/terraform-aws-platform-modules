@@ -77,10 +77,11 @@ Each entry in `tables`:
     write_capacity     = optional(number)
   })), [])
   ttl_attribute          = optional(string)      # null
-  point_in_time_recovery = optional(bool)        # null takes the module-wide value
-  deletion_protection    = optional(bool)        # null takes the module-wide value
-  stream_view_type       = optional(string)      # null takes stream_enabled / stream_view_type
-  tags                   = optional(map(string), {})
+  point_in_time_recovery  = optional(bool)       # null takes the module-wide value
+  recovery_period_in_days = optional(number)     # 1-35, PITR on only; null leaves the AWS default of 35
+  deletion_protection     = optional(bool)       # null takes the module-wide value
+  stream_view_type        = optional(string)     # null takes stream_enabled / stream_view_type
+  tags                    = optional(map(string), {})
 }
 ```
 
