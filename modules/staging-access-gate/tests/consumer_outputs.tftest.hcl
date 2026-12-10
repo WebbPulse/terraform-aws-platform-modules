@@ -70,12 +70,19 @@ variables {
   allowed_emails = ["owner@example.com"]
 }
 
-run "ci_reader_statements_grant_only_the_two_gate_parameters_and_the_ssm_key" {
+run "ci_reader_statements_grant_only_the_two_gate_parameters_the_ssm_key_and_the_authorizer" {
   command = apply
 
+  override_resource {
+    target = aws_lambda_function.authorizer
+    values = {
+      arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-access-gate-authorizer"
+    }
+  }
+
   assert {
-    condition     = length(output.ci_reader_policy_statements) == 2
-    error_message = "The CI reader grant is exactly two statements, one for SSM and one for KMS, so a consumer concatenating it into a deploy policy gets nothing it did not ask for."
+    condition     = length(output.ci_reader_policy_statements) == 3
+    error_message = "The CI reader grant is exactly three statements, for SSM, KMS and the authorizer package, so a consumer concatenating it into a deploy policy gets nothing it did not ask for."
   }
 
   assert {
@@ -111,6 +118,16 @@ run "ci_reader_statements_grant_only_the_two_gate_parameters_and_the_ssm_key" {
   assert {
     condition     = output.ci_reader_policy_statements[0].condition == null
     error_message = "The SSM statement carries no condition; github-actions-role treats a null condition as none, while an empty map would be rejected by its validation."
+  }
+
+  assert {
+    condition     = output.ci_reader_policy_statements[2].sid == "ReadGateAuthorizerPackage" && output.ci_reader_policy_statements[2].actions == ["lambda:GetFunction"] && output.ci_reader_policy_statements[2].condition == null
+    error_message = "The third statement must be ReadGateAuthorizerPackage granting lambda:GetFunction only, which returns the presigned package URL the e2e suite reads identity_jwt_config.json from."
+  }
+
+  assert {
+    condition     = output.ci_reader_policy_statements[2].resources == ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-access-gate-authorizer"] && output.ci_reader_policy_statements[2].resources == [output.authorizer_function_arn]
+    error_message = "lambda:GetFunction must name exactly the gate's own unqualified authorizer function, not the login function, a :* qualifier or a wildcard."
   }
 }
 

@@ -74,6 +74,11 @@ output "hosted_ui_domain" {
   value       = local.hosted_ui_domain
 }
 
+output "authorizer_function_arn" {
+  description = "Unqualified ARN of the authorizer Lambda function, <name>-access-gate-authorizer. Its deployment package carries identity_jwt_config.json, which the staging e2e suite reads through lambda:GetFunction when E2E_IDENTITY_ROUTE_KEYS is unset."
+  value       = aws_lambda_function.authorizer.arn
+}
+
 output "login_function_name" {
   description = "Name of the login Lambda function."
   value       = aws_lambda_function.login.function_name
@@ -130,7 +135,7 @@ output "cookie_domain" {
 }
 
 output "ci_reader_policy_statements" {
-  description = "IAM statements, in the github-actions-role policy_statements shape, that let a deploy or e2e role read the origin verification and signing key parameters: ssm:GetParameter on both parameter ARNs, and kms:Decrypt on the account's aws/ssm key only through SSM in this region. The KMS resource is the key the parameters are encrypted with, never *. Sids are ReadGateParameters and DecryptGateParameters, so concat them into a policy that has no statements of those names."
+  description = "IAM statements, in the github-actions-role policy_statements shape, that let a deploy or e2e role read the origin verification and signing key parameters and the authorizer's identity route config: ssm:GetParameter on both parameter ARNs, kms:Decrypt on the account's aws/ssm key only through SSM in this region, and lambda:GetFunction on the unqualified authorizer function ARN. No resource is a wildcard. Sids are ReadGateParameters, DecryptGateParameters and ReadGateAuthorizerPackage, so concat them into a policy that has no statements of those names."
   value       = local.ci_reader_policy_statements
 }
 
