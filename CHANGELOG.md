@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.60.0
+
+Targets 2.60.0.
+
+### `stripe-billing`: new module, a product's Stripe account as code
+
+**No plan change** for existing consumers; this is a new module (PLAT-403). It manages one product
+and environment's Stripe objects through Stripe's own provider, `stripe/stripe` pinned at `0.4.0`:
+products, prices (flat, tiered graduated or volume, and metered against a billing meter, with
+`transform_quantity`), billing meters, the webhook endpoint, a named customer portal configuration
+and manual tax rates. It pairs with `tenant-foundation`: the endpoint registers at its
+`stripe_webhook_url`, and the signing secret Stripe returns at creation is written write-only into
+its SSM parameter with `overwrite`, ignoring the description and tags tenant-foundation owns. A
+`live_mode` postcondition on the endpoint refuses a key in the wrong mode. Prices are created before
+their replacement is archived and take over the lookup key atomically. The README carries the
+two-key pattern (a Terraform key and a runtime key, both restricted, per product per environment,
+moved from 1Password through stdin) and what stays dashboard-only. The module needs Terraform 1.11
+or later for write-only arguments.
 ## 2.59.0
 
 Targets 2.59.0.
@@ -42,110 +60,9 @@ package resolves within one tag.
 
 ## 2.57.0
 
-Targets 2.57.0.
-
-### `identity`: `additional_identity_roles` without a legacy `identity_role_name`
-
-**No plan change.** New `attach_identity_role_policies` input, `bool`, default `true`. The
-`identity_role_name` policies (`identity-tables`, `identity-signing`, `identity-mfa`,
-`identity-users-stream`) now count off `attach_role_policies && attach_identity_role_policies`,
-while the `additional_identity_roles` policies still count off `attach_role_policies` alone
-(PLAT-220). A product whose per-domain identity function is torn down sets
-`attach_identity_role_policies = false` and `identity_role_name = null`, keeps
-`attach_role_policies = true`, and its `-api` and `-worker` roles keep their grants. Before this,
-the only way to drop `identity_role_name` was `attach_role_policies = false`, which silently
-dropped the additional roles' grants too. `identity_role_name` is now required only when both
-switches are on. With `users_stream_enabled`, `attach_identity_role_policies = false` requires an
-`additional_identity_roles` entry with `users_stream = true`, so the stream grant always lands on
-a role. No resource address changes, so there are no `moved` blocks.
-
-### `lambda-function`: retarget an event source mapping in place
-
-**No plan change.** Each `sqs_event_sources` and `dynamodb_stream_event_sources` entry takes
-`function_name` and `function_qualifier` (both default null), the names `lambda-event-source` and
-`identity` already use (PLAT-194). Null leaves the mapping on this function's unqualified ARN, the
-value it had before. A qualifier alone targets an alias of this function; with `function_name` it is
-appended as `name:qualifier`. A qualifier on an already qualified ARN, a malformed qualifier and an
-empty `function_name` fail the plan. Changing the target is an in place update of the mapping's
-`function_name`, so a cutover onto a `lambda-api` worker alias keeps the stream checkpoint instead
-of replaying from `TRIM_HORIZON`. Grant the target's execution role the source first.
-
-### `lambda-function` and `lambda-api`: `dynamodb_access`
-
-**No plan change.** One input replaces the DynamoDB statements every product hand writes per domain
-(PLAT-191): `{ read_write, read_only, streams }`, each a list of table ARNs, all empty by default.
-`read_write` grants `BatchGetItem`, `BatchWriteItem`, `ConditionCheckItem`, `DeleteItem`,
-`DescribeTable`, `GetItem`, `PutItem`, `Query`, `Scan`, `TransactGetItems`, `TransactWriteItems` and
-`UpdateItem` (sid `ReadWriteOwnTables`); `read_only` grants `BatchGetItem`, `DescribeTable`,
-`GetItem`, `Query` and `Scan` (`ReadSharedTables`), both on the table and `<table>/index/*`.
-`streams` grants `DescribeStream`, `GetRecords` and `GetShardIterator` on `<table>/stream/*`
-(`ReadTableStreams`) and `ListStreams` on `*`. These are the action sets Standupless, CarModPicker,
-Portfolio and WebbPulse-Terraform use today. A table in both tiers is granted `read_write` only, and
-an index or stream ARN fails the plan.
-
-`lambda-function` takes `dynamodb_access` and renders it into one inline policy,
-`dynamodb_access_policy_name` (default `dynamodb-access`), with a `dynamodb_access_policy_json`
-output. `lambda-api` takes `dynamodb_access` on `api_role` and `worker_role` and renders each into a
-customer-managed policy, `<role name>-dynamodb-access`, attached to the role, with
-`dynamodb_access_policy_json` and `dynamodb_access_policy_arns` outputs keyed `api` and `worker`.
-That policy fails the plan past IAM's 6,144-character managed policy limit.
-
-### `github-actions-role`: smoke invoke in `lambda_zip_deploy`, and the preset attachment IDs
-
-**No plan change.** `lambda_zip_deploy` takes `invoke_function_arns` (default `[]`), unqualified
-function ARNs that get `lambda:InvokeFunction` on each ARN and `<arn>:*` (sid `LambdaSmokeInvoke`)
-in the zip preset's managed policy, so `lambda-api-deploy`'s alias smoke invoke (PLAT-237) needs no
-image preset (PLAT-305). Unlike `lambda_image_deploy`, leaving it out grants no invoke rather than
-reusing `function_arns`, so existing zip callers plan no change. Pass the same list as
-`function_arns` to smoke every deployed function. The ARNs are validated like `function_arns`, and
-duplicates are rejected.
-
-New output `preset_policy_attachment_ids`, keyed like `managed_policy_arns`, so a consumer can
-`depends_on` the module's attachments before dropping a grant it used to carry itself.
-
-### `github-actions-role`: `codeartifact_read` preset
-
-**No plan change.** New `codeartifact_read` input (default null), `{ domain_owner, domain, region,
-repositories }`, all optional: `domain_owner` defaults to `432410731887`, `domain` to `webbpulse`,
-`repositories` to `npm`, `npm-store`, `pypi-store`, `python` and `shared`, and `region` to the
-provider's region (PLAT-158). `codeartifact_read = {}` renders the three statements every product
-wrote by hand, in a managed policy named `<role_name>-codeartifact-read`: `CodeArtifactToken` on the
-domain, `CodeArtifactRead` with the `codeartifact` module's ten reader actions on each repository
-and `package/<domain>/<repository>/*`, and `CodeArtifactBearerToken` on `*` conditioned on
-`sts:AWSServiceName` `codeartifact.amazonaws.com`. A test pins the actions, sids and condition to
-`codeartifact`'s `consumer_policy_statements`. Preset statements can now carry a condition; the
-existing presets render none, so their policies do not change. The module reads `aws_partition`, and
-`aws_region` when `region` is null, only while the preset is set.
-
-Adopting it moves the statements from a product's inline or hand-made managed policy into the new
-one: a plan adds one policy and attachment and drops the old statements, with the same effective
-permissions. The shared base image pull stays on `ecr_push.pull_repository_arns`.
-
-### `github-actions-role`: `lambda_artifact_upload` preset
-
-**No plan change.** New `lambda_artifact_upload` input (default null), `{ prefix, account_id,
-region }`, all optional: `prefix` defaults to `lambda/`, and `account_id` and `region` to the
-caller's account and the provider's region (PLAT-235). It resolves the bucket WebbPulse-Platform
-creates, `webbpulse-lambda-artifacts-<account>-<region>`, and grants `s3:ListBucket` on it (sid
-`LambdaArtifactList`) and `s3:GetObject`, `GetObjectVersion` and `PutObject` on
-`<bucket>/<prefix>*` (sid `LambdaArtifactReadWrite`), in a managed policy named
-`<role_name>-lambda-artifact-upload`. New output `lambda_artifact_bucket_name` returns the
-resolved name, or null, so a product can pass it to `lambda-api` instead of rebuilding it. The
-module reads `aws_caller_identity` only when the preset is set without `account_id`.
-
-The sids and actions match Standupless's hand-made policy; CarModPicker, Portfolio and
-WebbPulse-Terraform gain `s3:GetObjectVersion` under the prefix and see their sids renamed when they
-adopt it. The `github-actions-role-basic` example now uses the local module with
-`codeartifact_read` and `lambda_artifact_upload`.
-
-### `dynamodb-tables`: per-table PITR recovery period
-
-**No plan change.** Each `tables` entry takes `recovery_period_in_days` (default null), passed to
-its `point_in_time_recovery` block (PLAT-333). Null leaves the provider's default of 35 days, so
-existing tables plan no change. The plan fails on a value that is not a whole number from 1 to 35,
-and on a period for a table whose effective point-in-time recovery, its own `point_in_time_recovery`
-or the module-wide default, is off. A table holding crypto-shreddable key rows can now shorten the
-window in which a deleted row stays recoverable without a hand-written table resource.
+`identity` `attach_identity_role_policies`; `lambda-function` event source retargeting and, with
+`lambda-api`, `dynamodb_access`; `github-actions-role` zip smoke invoke, `codeartifact_read` and
+`lambda_artifact_upload` presets; `dynamodb-tables` per-table PITR recovery period. No plan change.
 
 ## 2.56.0
 
