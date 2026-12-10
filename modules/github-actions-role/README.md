@@ -50,6 +50,7 @@ module "github_actions_role" {
 | `lambda_zip_deploy` | Preset: `{ function_arns, invoke_function_arns }` for zip deploys that publish a version and move an alias, and an alias smoke invoke | `null` |
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
 | `spa_deploy` | Preset: `{ bucket_arns, distribution_arns }` for an S3 sync and CloudFront invalidation | `null` |
+| `codeartifact_read` | Preset: `{ domain_owner, domain, region, repositories }` for package reads from CodeArtifact; `{}` means the shared `webbpulse` domain | `null` |
 
 Each `policy_statements` entry is an object:
 
@@ -79,6 +80,9 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `ecr_push` | `EcrPull` | `BatchCheckLayerAvailability`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer` on `pull_repository_arns`, omitted when empty |
 | `spa_deploy` | `SpaSync` | `s3:PutObject`, `GetObject`, `DeleteObject`, `ListBucket` on each bucket and `<bucket>/*` |
 | `spa_deploy` | `SpaInvalidate` | `cloudfront:CreateInvalidation`, `GetInvalidation` on `distribution_arns`, omitted when empty |
+| `codeartifact_read` | `CodeArtifactToken` | `codeartifact:GetAuthorizationToken` on the domain |
+| `codeartifact_read` | `CodeArtifactRead` | the `codeartifact` module's ten default reader actions on each repository and `package/<domain>/<repository>/*` |
+| `codeartifact_read` | `CodeArtifactBearerToken` | `sts:GetServiceBearerToken` on `*`, only for `sts:AWSServiceName` `codeartifact.amazonaws.com` |
 
 ## Outputs
 
@@ -134,6 +138,11 @@ Each enabled preset renders its fixed statements into its own customer-managed p
   invoke, not the deployed functions, so a caller that predates it plans no change. The smoke
   invoke calls an alias, so the grant covers `<arn>:*`. Pass the same list as `function_arns` to
   smoke every deployed function.
+- `codeartifact_read` defaults to the WebbPulse-Artifacts domain (`432410731887`, `webbpulse`, the
+  five repositories) and the provider's region, so `codeartifact_read = {}` is the whole grant. It
+  also grants the package ARNs, because the package-level read actions such as
+  `GetPackageVersionAsset` authorize against `package/...`, not the repository. A test checks the
+  actions and sids against the `codeartifact` module's `consumer_policy_statements`.
 - Terraform does not order a consumer's own policy changes after the module's attachments. A
   consumer that drops a grant the module now carries should add `depends_on` on
   `preset_policy_attachment_ids`, so a deploy running mid-apply is not briefly denied.
