@@ -19,7 +19,7 @@ resource "aws_dynamodb_table" "this" {
   }
 
   dynamic "global_secondary_index" {
-    for_each = each.value.global_secondary_indexes
+    for_each = local.global_secondary_indexes[each.key]
 
     content {
       name               = global_secondary_index.value.name
