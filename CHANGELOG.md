@@ -22,7 +22,8 @@ index and an `expires_at` TTL) and, behind `generator_alarms.enabled`, `api-alar
 incident notes, and `operator_policy_json` is the grant for the operator role. The generator code
 lives in webbpulse-python as `webbpulse.status_page.handler.handler`; the module takes the artifact
 as `generator.code` and hands the handler a `STATUS_PAGE_*` environment contract documented in the
-module README. At rest it costs nothing: the alarms, PITR and CloudFront invalidations are all off by
+module README. `components` holds 1 to 49 entries so a publish fits one DynamoDB transaction, and
+`generator.reserved_concurrency` is an opt-in reservation, off by default. At rest it costs nothing: the alarms, PITR and CloudFront invalidations are all off by
 default. It is the first module to reference its siblings by relative path, which the registry
 package resolves within one tag.
 

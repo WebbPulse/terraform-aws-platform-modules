@@ -51,6 +51,8 @@ module "generator" {
   timeout       = var.generator.timeout
   tracing_mode  = var.generator.tracing_mode
 
+  reserved_concurrent_executions = var.generator.reserved_concurrency
+
   attach_xray_write_policy = var.generator.tracing_mode == "Active"
 
   code = var.generator.code

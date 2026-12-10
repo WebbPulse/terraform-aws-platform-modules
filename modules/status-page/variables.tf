@@ -42,8 +42,8 @@ variable "components" {
   }))
 
   validation {
-    condition     = length(var.components) > 0
-    error_message = "components must name at least one component; a status page with nothing on it has nothing to report."
+    condition     = length(var.components) > 0 && length(var.components) <= 49
+    error_message = "components must name 1 to 49 components; a page with none has nothing to report, and the handler publishes every component in one DynamoDB transaction capped at 100 actions."
   }
 
   validation {
@@ -164,6 +164,9 @@ variable "generator" {
       tracing_mode           Active, PassThrough or null, default PassThrough.
       environment_variables  extra variables, merged under the STATUS_PAGE_* contract; a key starting
                              with STATUS_PAGE_ is refused.
+      reserved_concurrency   null for none, the default, or 1 to run one render at a time. The handler
+                             is order-safe at any concurrency; a reservation needs 10 unreserved
+                             executions left in the account, which a newly vended account may lack.
   EOT
 
   type = object({
@@ -189,7 +192,13 @@ variable "generator" {
     log_retention_days    = optional(number, 14)
     tracing_mode          = optional(string, "PassThrough")
     environment_variables = optional(map(string), {})
+    reserved_concurrency  = optional(number)
   })
+
+  validation {
+    condition     = var.generator.reserved_concurrency == null || try(var.generator.reserved_concurrency >= 1 && floor(var.generator.reserved_concurrency) == var.generator.reserved_concurrency, false)
+    error_message = "generator.reserved_concurrency must be a whole number of 1 or more, or null for no reservation."
+  }
 
   validation {
     condition     = contains(["Zip", "Image"], var.generator.package_type)

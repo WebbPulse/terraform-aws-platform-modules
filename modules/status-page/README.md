@@ -57,7 +57,7 @@ resource "aws_iam_role_policy" "operator" {
 | --- | --- | --- |
 | `name` | Bucket name and prefix of every other name, 3 to 40 characters | required |
 | `title` | Page heading, `STATUS_PAGE_TITLE` | required |
-| `components` | Map of component key to `{ name, description, position, alarm_arns }` | required |
+| `components` | Map of 1 to 49 component keys to `{ name, description, position, alarm_arns }` | required |
 | `domain` | Hostname the page is served at; null uses the CloudFront hostname | `null` |
 | `acm_certificate_arn` | us-east-1 certificate covering `domain`; required with `domain` | `null` |
 | `create_dns_record` | Write the alias records for `domain` in `zone_id` | `false` |
@@ -147,7 +147,11 @@ The incidents table is keyed `pk`/`sk` with a `gsi1` index on `gsi1pk`/`gsi1sk` 
 - The `generator.code` object is only the seed package. Later code changes are ignored, so ship new
   handler versions with `UpdateFunctionCode` from the deploy pipeline, as with `lambda-function`.
 - `STATUS_PAGE_COMPONENTS` lives in the Lambda environment, which is capped at 4 KB, so the encoded
-  `components` map is limited to 3,000 characters.
+  `components` map is limited to 3,000 characters. The handler publishes every component in one
+  DynamoDB transaction, capped at 100 actions, so a page holds at most 49 components.
+- `generator.reserved_concurrency` is off by default. The handler is order-safe at any concurrency,
+  so a reservation of 1 is only defence in depth, and it fails to apply in an account whose
+  concurrency quota would drop below 10 unreserved executions.
 - The default Content-Security-Policy is enforced, with `default-src 'self'` and no inline script.
   A handler that renders inline script needs `content_security_policy_mode = "report_only"`.
 - Renaming a component key replaces its rule, target and permission. Changing `name` replaces

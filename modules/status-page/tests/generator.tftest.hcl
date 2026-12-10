@@ -182,3 +182,19 @@ run "invalidate_on_change_grants_invalidation_and_tells_the_handler" {
     error_message = "invalidate_on_change must reach the handler as STATUS_PAGE_INVALIDATE_ON_CHANGE = true."
   }
 }
+
+run "a_zero_reservation_is_refused" {
+  command = plan
+
+  variables {
+    generator = {
+      code = {
+        s3_bucket = "example-staging-lambda-artifacts"
+        s3_key    = "status-page/seed.zip"
+      }
+      reserved_concurrency = 0
+    }
+  }
+
+  expect_failures = [var.generator]
+}

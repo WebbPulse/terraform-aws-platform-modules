@@ -160,3 +160,16 @@ run "a_non_alarm_arn_is_refused" {
 
   expect_failures = [var.components]
 }
+
+run "more_than_49_components_are_refused" {
+  command = plan
+
+  variables {
+    components = { for index in range(50) : "c${index}" => {
+      name       = "Component ${index}"
+      alarm_arns = ["arn:aws:cloudwatch:us-west-2:123456789012:alarm:c${index}"]
+    } }
+  }
+
+  expect_failures = [var.components]
+}
