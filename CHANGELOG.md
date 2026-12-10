@@ -105,6 +105,15 @@ WebbPulse-Terraform gain `s3:GetObjectVersion` under the prefix and see their si
 adopt it. The `github-actions-role-basic` example now uses the local module with
 `codeartifact_read` and `lambda_artifact_upload`.
 
+### `dynamodb-tables`: per-table PITR recovery period
+
+**No plan change.** Each `tables` entry takes `recovery_period_in_days` (default null), passed to
+its `point_in_time_recovery` block (PLAT-333). Null leaves the provider's default of 35 days, so
+existing tables plan no change. The plan fails on a value that is not a whole number from 1 to 35,
+and on a period for a table whose effective point-in-time recovery, its own `point_in_time_recovery`
+or the module-wide default, is off. A table holding crypto-shreddable key rows can now shorten the
+window in which a deleted row stays recoverable without a hand-written table resource.
+
 ## 2.56.0
 
 Targets 2.56.0.
