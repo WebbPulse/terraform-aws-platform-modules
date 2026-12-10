@@ -216,6 +216,17 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   dynamic "custom_error_response" {
+    for_each = local.not_found_page_enabled ? [var.not_found_page_path] : []
+
+    content {
+      error_code            = 404
+      response_code         = 404
+      response_page_path    = custom_error_response.value
+      error_caching_min_ttl = var.error_caching_min_ttl
+    }
+  }
+
+  dynamic "custom_error_response" {
     for_each = local.gate_enabled ? [local.gate_session_required_path] : []
 
     content {

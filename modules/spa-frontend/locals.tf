@@ -64,7 +64,14 @@ locals {
     "${trimsuffix(var.access_gate.auth_path_pattern, "*")}session-required",
   ) : null
 
-  spa_fallback_error_codes = local.gate_enabled ? [for c in var.spa_fallback_error_codes : c if c != 403] : var.spa_fallback_error_codes
+  not_found_page_enabled = var.not_found_page_path != null
+
+  spa_fallback_error_codes = [
+    for c in var.spa_fallback_error_codes : c
+    if !(local.gate_enabled && c == 403) && !(local.not_found_page_enabled && c == 404)
+  ]
+
+  cloudfront_list_enabled = local.gate_enabled || local.not_found_page_enabled
 
   frontend_url = local.custom_domain ? "https://${var.aliases[0]}" : "https://${aws_cloudfront_distribution.this.domain_name}"
 
