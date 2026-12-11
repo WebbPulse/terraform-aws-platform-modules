@@ -139,3 +139,25 @@ run "an_empty_placeholder_key_is_rejected" {
 
   expect_failures = [var.placeholder_object_key]
 }
+
+run "a_placeholder_without_a_source_is_rejected" {
+  command = plan
+
+  variables {
+    create_placeholder_object      = true
+    placeholder_object_source_hash = "WgCLkeshgGL+TaQ+EjjxcyTQB07BQXmrH4MyGyuP38Y="
+  }
+
+  expect_failures = [var.create_placeholder_object]
+}
+
+run "a_placeholder_without_a_source_hash_is_rejected" {
+  command = plan
+
+  variables {
+    create_placeholder_object = true
+    placeholder_object_source = "./tests/fixtures/placeholder.zip"
+  }
+
+  expect_failures = [var.create_placeholder_object]
+}

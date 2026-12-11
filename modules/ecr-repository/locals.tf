@@ -43,6 +43,4 @@ locals {
   create_repository_policy = var.repository_policy_json != null || length(var.repository_policy_principals) > 0
 
   repository_policy_keys = local.create_repository_policy ? var.repositories : {}
-
-  validate_policy_inputs = var.repository_policy_json != null && length(var.repository_policy_principals) > 0 ? tobool("Set repository_policy_json or repository_policy_principals, not both: repository_policy_json already replaces the generated policy.") : true
 }

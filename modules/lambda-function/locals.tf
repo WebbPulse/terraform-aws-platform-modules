@@ -4,7 +4,7 @@ locals {
 
   placeholder_bootstrap = var.bootstrap_package == "placeholder"
 
-  code = local.placeholder_bootstrap ? {
+  code = local.placeholder_bootstrap || var.code == null ? {
     filename          = one(module.placeholder[*].output_path)
     s3_bucket         = null
     s3_key            = null

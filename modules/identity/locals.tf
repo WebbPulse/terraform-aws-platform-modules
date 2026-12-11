@@ -5,8 +5,6 @@ locals {
   mfa_key_alias     = "alias/${local.mfa_key_name}"
   authorizer_name   = coalesce(var.authorizer_name, "${var.name_prefix}-identity-jwt")
 
-  tags = length(var.tags) > 0 ? var.tags : null
-
   signing_key_tags = merge(
     var.name_tag ? { Name = local.signing_key_name } : {},
     var.tags,

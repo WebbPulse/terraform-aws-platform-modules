@@ -218,6 +218,11 @@ variable "repository_policy_json" {
     condition     = var.repository_policy_json == null || can(jsondecode(var.repository_policy_json))
     error_message = "repository_policy_json must be valid JSON."
   }
+
+  validation {
+    condition     = var.repository_policy_json == null || length(var.repository_policy_principals) == 0
+    error_message = "Set repository_policy_json or repository_policy_principals, not both: repository_policy_json already replaces the generated policy."
+  }
 }
 
 variable "tags" {

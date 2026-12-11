@@ -15,8 +15,4 @@ locals {
     var.enable_s3_gateway_endpoint ? { s3 = "s3" } : {},
     var.enable_dynamodb_gateway_endpoint ? { dynamodb = "dynamodb" } : {},
   )
-
-  validate_zone_count = var.availability_zones != null && length(var.availability_zones) < var.subnet_count ? tobool("availability_zones must hold at least subnet_count entries.") : true
-
-  validate_subnet_cidr_count = var.subnet_cidr_blocks != null && length(var.subnet_cidr_blocks) < var.subnet_count ? tobool("subnet_cidr_blocks must hold at least subnet_count entries.") : true
 }

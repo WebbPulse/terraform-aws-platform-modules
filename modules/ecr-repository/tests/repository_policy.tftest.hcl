@@ -246,11 +246,6 @@ run "the_guard_against_setting_both_a_document_and_principals_stays_satisfied" {
   }
 
   assert {
-    condition     = local.validate_policy_inputs == true
-    error_message = "Supplying only a document must leave the guard satisfied. The guard exists because repository_policy_json already replaces the generated policy, so setting principals alongside it means one of the two inputs is silently ignored; it fires as a plan error rather than a variable validation because it spans two variables."
-  }
-
-  assert {
     condition     = one(distinct([for p in aws_ecr_repository_policy.this : jsondecode(p.policy).Statement[0].Sid])) == "OrgWidePull"
     error_message = "With the guard satisfied the explicit document must be the policy that is written, confirming the document is what wins when it is the only one of the two inputs set."
   }
@@ -294,6 +289,27 @@ run "a_repository_policy_document_that_is_not_valid_json_is_rejected" {
 
   variables {
     repository_policy_json = "not json at all"
+  }
+
+  expect_failures = [var.repository_policy_json]
+}
+
+run "a_repository_policy_document_together_with_principals_is_rejected" {
+  command = plan
+
+  variables {
+    repository_policy_json = jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid       = "OrgWidePull"
+          Effect    = "Allow"
+          Principal = "*"
+          Action    = ["ecr:BatchGetImage"]
+        },
+      ]
+    })
+    repository_policy_principals = ["arn:aws:iam::123456789012:root"]
   }
 
   expect_failures = [var.repository_policy_json]

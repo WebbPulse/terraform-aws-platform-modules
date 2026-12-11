@@ -1,3 +1,14 @@
+terraform {
+  required_version = ">= 1.10"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.32.1, < 7.0"
+    }
+  }
+}
+
 variable "environment" {
   description = "production or staging"
   type        = string
@@ -73,8 +84,6 @@ module "tables" {
     }
   }
 }
-
-data "aws_caller_identity" "current" {}
 
 data "aws_iam_policy_document" "tables_rw" {
   statement {

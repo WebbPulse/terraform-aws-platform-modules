@@ -1,3 +1,14 @@
+terraform {
+  required_version = ">= 1.10"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.100, < 7.0"
+    }
+  }
+}
+
 variable "sns_topic_arn" {
   description = "Topic that pages on a budget breach, in addition to the email addresses. Its policy must allow budgets.amazonaws.com to publish."
   type        = string

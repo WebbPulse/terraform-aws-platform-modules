@@ -91,6 +91,11 @@ variable "create_placeholder_object" {
   description = "Upload a placeholder artifact so a Lambda pointed at this bucket has an object to reference before the first real deploy. The zip itself is built by the consumer, which passes placeholder_object_source and placeholder_object_source_hash."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.create_placeholder_object || (var.placeholder_object_source != null && var.placeholder_object_source_hash != null)
+    error_message = "create_placeholder_object requires both placeholder_object_source and placeholder_object_source_hash."
+  }
 }
 
 variable "placeholder_object_key" {
