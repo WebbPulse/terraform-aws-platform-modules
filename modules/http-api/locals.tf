@@ -211,3 +211,18 @@ check "every_integration_is_routed" {
     error_message = "These integrations have no route and no $default, so nothing can reach them: ${join(", ", local.unused_integrations)}. Give each one a routes entry or make it the default_integration."
   }
 }
+
+locals {
+  e2e_reader_policy_statements = [
+    {
+      sid       = "E2EReadGatewayRoutes"
+      actions   = ["apigateway:GET"]
+      resources = [aws_apigatewayv2_api.this.arn, "${aws_apigatewayv2_api.this.arn}/*"]
+    },
+    {
+      sid       = "E2EReadAccessLog"
+      actions   = ["logs:FilterLogEvents"]
+      resources = [aws_cloudwatch_log_group.access.arn, "${aws_cloudwatch_log_group.access.arn}:*"]
+    },
+  ]
+}
