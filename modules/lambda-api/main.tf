@@ -174,12 +174,20 @@ resource "aws_lambda_function" "terraform_managed" {
   ]
 }
 
+data "aws_lambda_function" "ci_managed_published" {
+  for_each = aws_lambda_function.ci_managed
+
+  function_name = each.value.function_name
+
+  depends_on = [aws_lambda_function.ci_managed]
+}
+
 resource "aws_lambda_alias" "ci_managed" {
   for_each = local.ci_managed ? local.aliases : {}
 
   name             = each.value.name
   function_name    = aws_lambda_function.ci_managed[each.value.function_key].function_name
-  function_version = aws_lambda_function.ci_managed[each.value.function_key].version
+  function_version = data.aws_lambda_function.ci_managed_published[each.value.function_key].version
 
   lifecycle {
     ignore_changes = [function_version, routing_config]

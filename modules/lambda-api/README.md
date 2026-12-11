@@ -74,7 +74,9 @@ A runnable example, with an SQS consumer wired to a worker alias, is in
 Terraform creates each function from its bootstrap package (see
 [The bootstrap package](#the-bootstrap-package)) without publishing, and points every alias at
 `$LATEST`. From then on it ignores the function's `s3_bucket`, `s3_key`, `s3_object_version`,
-`filename` and `source_code_hash`, and each alias's `function_version`. Changing the bootstrap
+`filename` and `source_code_hash`, and each alias's `function_version`. An alias added later, such as
+a new `extra_aliases` entry, starts on the function's latest published version, read after the
+function is applied, so a deploy publishing during the apply cannot fail it. Changing the bootstrap
 `artifact` or `bootstrap_package` after the first apply is therefore ignored: it plans no change and
 replaces nothing.
 
