@@ -147,7 +147,7 @@ the staging wiring is unchanged.
 | `tags` | Tags on the API, stage, log group and custom domain | `{}` |
 | `identity_jwt` | Turns on gateway enforcement of the identity module's access tokens, `mode` picking the native or the Lambda authorizer | `null` |
 | `lambda_authorizers` | Named REQUEST authorizers a route selects with its `authorizer` field, optionally cached; `identity = true` runs the identity function | `{}` |
-| `identity_jwt_depends_on` | What must already answer before the JWT authorizer is created | `[]` |
+| `identity_jwt_depends_on` | Scalar attributes, such as a `lambda-api` module's `alias_arn` and `version`, that must already answer before the JWT authorizer is created. Whole module or resource values are refused | `[]` |
 
 Object shapes:
 

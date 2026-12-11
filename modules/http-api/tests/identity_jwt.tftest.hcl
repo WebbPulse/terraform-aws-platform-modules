@@ -280,3 +280,42 @@ run "unset_inputs_create_nothing_and_mark_nothing" {
     error_message = "An unmarked route must not report as requiring a token."
   }
 }
+
+run "scalar_dependencies_are_accepted" {
+  command = plan
+
+  variables {
+    identity_jwt = {
+      issuer   = "https://api.example.com/api/auth"
+      audience = "example-production-api"
+    }
+    identity_jwt_depends_on = [
+      "arn:aws:lambda:us-west-2:123456789012:function:example-test-identity:live",
+      "7",
+    ]
+  }
+
+  assert {
+    condition     = length(aws_apigatewayv2_authorizer.identity_jwt) == 1
+    error_message = "Scalar identity_jwt_depends_on entries must still plan the JWT authorizer."
+  }
+}
+
+run "a_whole_module_value_as_a_dependency_is_refused" {
+  command = plan
+
+  variables {
+    identity_jwt = {
+      issuer   = "https://api.example.com/api/auth"
+      audience = "example-production-api"
+    }
+    identity_jwt_depends_on = [
+      {
+        alias_arn = "arn:aws:lambda:us-west-2:123456789012:function:example-test-identity:live"
+        version   = "7"
+      },
+    ]
+  }
+
+  expect_failures = [var.identity_jwt_depends_on]
+}

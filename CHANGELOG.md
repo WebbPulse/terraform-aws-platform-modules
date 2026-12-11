@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.72.0
+
+Targets 2.72.0.
+
+### `http-api`: `identity_jwt_depends_on` takes scalar attributes only
+
+**No plan change** for a root that already passes scalars. A whole module or resource value in
+`identity_jwt_depends_on` now fails validation at plan time (PLAT-540). Passing a whole `lambda-api`
+module pulled its live-alias check (2.66.0) into the authorizer's dependencies, and production plans
+in native `identity_jwt_mode` failed with a Terraform Cycle; staging, in `gate` mode, passed an empty
+list and never saw it.
+
+To upgrade, replace each whole value with the attributes that carry the ordering you need:
+
+- a `lambda-api` module: `module.lambda_api.alias_arn` and `module.lambda_api.version`;
+- a `lambda-function` module: `function_arn` and `version`;
+- a resource such as an `aws_iam_role_policy`: its `id`.
+
 ## 2.71.0
 
 Targets 2.71.0.
@@ -66,29 +84,9 @@ A root that pins its lock file read-only (`terraform init -lockfile=readonly`) a
 value it sets.
 ## 2.69.0
 
-Targets 2.69.0.
-
-### `acm-certificate`: validate a subset of the names and optionally skip the wait
-
-**No plan change** (PLAT-495). Two opt-in inputs let the module issue a multi-tenant certificate
-whose names are not all in the caller's zone, which Watchlamp's status-page certificates need
-(UPTM-53).
-
-- `validation_record_domains` (`list(string)`, default `null`): only these covered names get a
-  validation record in `zone_id`. Null keeps today's behaviour of one record per covered domain.
-  Each entry must be `domain_name` or a `subject_alternative_names` entry, without repeats. A new
-  output, `unvalidated_domain_validation_options`, lists the validation options for the names left
-  out, so the caller can surface their CNAMEs to the tenant. With a subset, the validation resource
-  still waits on the whole certificate.
-- `wait_for_validation` (`bool`, default `true`): false plans no `aws_acm_certificate_validation`,
-  and `certificate_arn` returns the certificate's own ARN, which may not be issued yet.
-- `zone_id` is now required only when a record will be written, so `validation_record_domains =
-  []` works without one.
-
-At the defaults the plan is identical to 2.68.0: a root calling both versions with a single-host,
-an apex-plus-wildcard and a disabled certificate produces the same `resource_changes` and
-`output_changes` in `terraform show -json`, and `tests/partial_validation.tftest.hcl` pins the
-defaults.
+`acm-certificate`: `validation_record_domains` validates a subset of the names, `wait_for_validation`
+can skip waiting for issuance, and `unvalidated_domain_validation_options` lists the records left to
+the caller (PLAT-495). No plan change at the defaults.
 
 ## 2.68.0
 
