@@ -7,6 +7,32 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.80.0
+
+Targets 2.80.0.
+
+### `app-secrets`: a plan never reads a secret's value
+
+**No plan change** to any resource (PLAT-579). `json_preserve_unmanaged` and kept `json_generate`
+entries read the secret's current version through an ephemeral `aws_secretsmanager_secret_version`,
+and Terraform opened that ephemeral at plan time as well as at apply, so every plan made a
+`GetSecretValue` call. Speculative plans run on pull requests in public repositories under a plan
+role that must not read application secrets, and Flagvane's staging plans failed on
+`flagvane-staging/app`.
+
+The ephemeral now takes its `secret_id` only when `terraform.applying` is true. During a plan the
+`secret_id` is unknown, so Terraform skips opening the ephemeral and the write-only blob plans as
+unknown; the apply reads the live keys and writes exactly what it wrote before. `terraform.applying`
+cannot gate the instance count, because `for_each` and `count` reject ephemeral values, which is why
+the gate sits on the argument instead. An unchanged `version` still plans no change, because the
+provider moves a write-only version only on `secret_string_wo_version`. A broken live blob now fails
+at apply instead of at plan.
+
+The module's own plan calls are `ListSecrets` and `ListSecretVersionIds` for the preserve lookups.
+Refreshing state is separate: the aws provider reads every existing `aws_secretsmanager_secret` with
+`DescribeSecret` and every existing `aws_secretsmanager_secret_version` with `GetSecretValue`, so a
+plan that refreshes a managed version still needs `GetSecretValue` on that secret.
+
 ## 2.78.0
 
 Targets 2.78.0.
@@ -55,21 +81,8 @@ runs fmt, tflint with the org preset, and validate over every example and module
 
 ## 2.76.0
 
-Targets 2.76.0.
-
-### `github-actions-role`: Lambda deploy ARNs accept a trailing-wildcard function prefix
-
-**No plan change** for existing callers (PLAT-549). `lambda_image_deploy` and `lambda_zip_deploy`
-only took exact function ARNs, so every new function a product added had to be named in its deploy
-role by hand. Both presets now also accept an ARN that ends in one `*` after a non-empty function
-name prefix, such as `arn:aws:lambda:<region>:<account>:function:standupless-staging-*`, which
-covers every function under that prefix, including ones added later, while keeping the role scoped
-to the product's own functions. A bare `function:*` and a `*` anywhere but the end still fail
-validation.
-
-`lambda_zip_deploy` grants a prefix ARN as is, in both `LambdaZipDeploy` and `LambdaSmokeInvoke`,
-without the `<arn>:*` entry it adds for an exact ARN: the trailing `*` already matches every
-version and alias, so the extra entry would only duplicate it. Exact ARNs keep both entries.
+`github-actions-role`: `lambda_image_deploy` and `lambda_zip_deploy` accept a trailing-wildcard
+function ARN prefix (PLAT-549). No plan change for existing callers.
 
 ## 2.75.0
 

@@ -52,6 +52,8 @@ locals {
     k if anytrue(values(local.json_generate_carry[k]))
   ])
 
+  unknown_until_apply = timestamp()
+
   current_read_keys = setunion(local.json_generate_carry_keys, local.preserve_current_keys)
 
   current_json = {
