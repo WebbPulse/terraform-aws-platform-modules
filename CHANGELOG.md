@@ -7,6 +7,36 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.79.0
+
+Targets 2.79.0.
+
+### Code scanning findings resolved
+
+**No plan change** (PLAT-553). No module or example changes, so there is no in-place update or
+replacement for any consumer. The only code change is in the `staging-access-gate` Node tests: the
+patterns that pull inline `<script>` and `<style>` bodies out of the gate's own pages now accept
+attributes, any case and whitespace before the closing `>`, which clears the two CodeQL
+`js/bad-tag-filter` findings and makes the CSP hash check count every inline block rather than only
+the exact lowercase form.
+
+Every other open finding is a deliberate default that an existing test already pins, and goes to
+SEC for dismissal with its reason:
+
+- X-Ray tracing stays off where a function has no `tracing_mode` input, and `lambda-api` keeps it
+  opt-in: tracing runs on OTel to Spanwake and X-Ray bills past its free tier. `lambda-function`
+  already defaults to `Active`.
+- `identity` signing keys are asymmetric, which KMS cannot rotate automatically; its MFA key and the
+  `s3-bucket` key rotate by default through an input the scanner does not read. `tenant-foundation`
+  keeps rotation off on its pooled key by Tyler's PLAT-241 decision and rotates on demand.
+- DynamoDB tables use the free AWS owned key, and `dynamodb-tables` takes a KMS key through
+  `server_side_encryption`.
+- CloudFront distributions on the default certificate cannot set a minimum TLS version;
+  `spa-frontend` already applies `TLSv1.2_2021` whenever a custom certificate is in use.
+- `ecr-repository` defaults to `IMMUTABLE`; `MUTABLE` is an explicit per-repository opt-in.
+- `release.yml` passes `secrets: inherit` because the release-tag App key is an Environment secret
+  that a caller cannot name.
+
 ## 2.78.0
 
 Targets 2.78.0.
@@ -55,21 +85,8 @@ runs fmt, tflint with the org preset, and validate over every example and module
 
 ## 2.76.0
 
-Targets 2.76.0.
-
-### `github-actions-role`: Lambda deploy ARNs accept a trailing-wildcard function prefix
-
-**No plan change** for existing callers (PLAT-549). `lambda_image_deploy` and `lambda_zip_deploy`
-only took exact function ARNs, so every new function a product added had to be named in its deploy
-role by hand. Both presets now also accept an ARN that ends in one `*` after a non-empty function
-name prefix, such as `arn:aws:lambda:<region>:<account>:function:standupless-staging-*`, which
-covers every function under that prefix, including ones added later, while keeping the role scoped
-to the product's own functions. A bare `function:*` and a `*` anywhere but the end still fail
-validation.
-
-`lambda_zip_deploy` grants a prefix ARN as is, in both `LambdaZipDeploy` and `LambdaSmokeInvoke`,
-without the `<arn>:*` entry it adds for an exact ARN: the trailing `*` already matches every
-version and alias, so the extra entry would only duplicate it. Exact ARNs keep both entries.
+`github-actions-role`: Lambda deploy ARNs accept a trailing-wildcard function prefix such as
+`function:<product>-staging-*` (PLAT-549). No plan change for existing callers.
 
 ## 2.75.0
 
