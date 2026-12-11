@@ -12,17 +12,23 @@ import sys
 REGISTRY = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/"
 
 SOURCE_RE = re.compile(
-    r'^(?P<indent>\s*)source(?P<pad>\s*)=\s*"'
-    + re.escape(REGISTRY)
-    + r'(?P<name>[^"]+)"\s*$'
+    r'^(?P<indent>\s*)source(?P<pad>\s*)=\s*"' + re.escape(REGISTRY) + r'(?P<name>[^"]+)"\s*$'
 )
 VERSION_RE = re.compile(r'^\s*version\s*=\s*"[^"]*"\s*$')
 
 
-def rewrite(path, rel_prefix):
-    """Repoint every registry module source in one file and return how many were changed."""
+def rewrite(path: pathlib.Path, rel_prefix: str) -> int:
+    """Repoint every registry module source in one file and drop its version pin.
+
+    Args:
+        path: The `.tf` file to rewrite in place.
+        rel_prefix: The relative path from the file's directory to `modules`.
+
+    Returns:
+        How many module sources were repointed.
+    """
     lines = path.read_text().splitlines(keepends=True)
-    out = []
+    out: list[str] = []
     count = 0
     i = 0
     while i < len(lines):
@@ -45,8 +51,12 @@ def rewrite(path, rel_prefix):
     return count
 
 
-def main():
-    """Repoint every .tf file in the example directory named on the command line."""
+def main() -> int:
+    """Repoint every .tf file in the example directory named on the command line.
+
+    Returns:
+        The exit code, always 0.
+    """
     example_dir = pathlib.Path(sys.argv[1])
     depth = len(example_dir.resolve().relative_to(pathlib.Path(sys.argv[2]).resolve()).parts)
     rel_prefix = "/".join([".."] * depth) + "/modules"

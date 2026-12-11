@@ -9,6 +9,7 @@ this repository's own wiring.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,10 +18,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import affected_modules  # noqa: E402
+import affected_modules
+
+GIT = shutil.which("git") or "git"
+"""The git executable, resolved once so every fixture call runs the same binary."""
 
 
-def write(root, relative, text):
+def write(root: Path, relative: str, text: str) -> Path:
     """Create a file under root, parents included."""
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,15 +32,15 @@ def write(root, relative, text):
     return path
 
 
-def git(root, *args):
+def git(root: Path, *args: str) -> str:
     """Run a git command in the fixture repository."""
-    return subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=True
+    return subprocess.run(  # noqa: S603
+        [GIT, *args], cwd=root, capture_output=True, text=True, check=True
     ).stdout.strip()
 
 
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path: Path) -> Path:
     """A git repository holding the modules and examples layout, committed once."""
     root = tmp_path / "repo"
     root.mkdir()
@@ -76,7 +80,7 @@ def repo(tmp_path):
     return root
 
 
-def commit(root, changes, message="change"):
+def commit(root: Path, changes: dict[str, str], message: str = "change") -> tuple[str, str]:
     """Apply a mapping of relative path to text, commit, and return base and head."""
     base = git(root, "rev-parse", "HEAD")
     for relative, text in changes.items():
@@ -86,7 +90,7 @@ def commit(root, changes, message="change"):
     return base, git(root, "rev-parse", "HEAD")
 
 
-def run(root, base, head):
+def run(root: Path, base: str, head: str) -> dict[str, str]:
     """Invoke the resolver and return its outputs as a mapping."""
     output = root / "outputs.txt"
     output.write_text("", encoding="utf-8")
@@ -97,9 +101,7 @@ def run(root, base, head):
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
     try:
-        code = affected_modules.main(
-            ["--repo-root", str(root), "--base", base, "--head", head]
-        )
+        code = affected_modules.main(["--repo-root", str(root), "--base", base, "--head", head])
     finally:
         for key, value in previous.items():
             if value is None:
@@ -107,7 +109,7 @@ def run(root, base, head):
             else:
                 os.environ[key] = value
 
-    values = {"_code": code}
+    values = {"_code": str(code)}
     for line in output.read_text(encoding="utf-8").splitlines():
         key, _, value = line.partition("=")
         values[key] = value
@@ -115,7 +117,7 @@ def run(root, base, head):
     return values
 
 
-def test_a_module_change_affects_only_that_module(repo):
+def test_a_module_change_affects_only_that_module(repo: Path) -> None:
     """The narrowest case, and the whole point of the resolver."""
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     result = run(repo, base, head)
@@ -124,7 +126,7 @@ def test_a_module_change_affects_only_that_module(repo):
     assert result["any"] == "true"
 
 
-def test_a_module_change_pulls_in_its_own_examples(repo):
+def test_a_module_change_pulls_in_its_own_examples(repo: Path) -> None:
     """Validating the module without its examples would miss a broken interface."""
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     result = run(repo, base, head)
@@ -136,7 +138,7 @@ def test_a_module_change_pulls_in_its_own_examples(repo):
     assert json.loads(result["test"]) == ["modules/http-api"]
 
 
-def test_an_example_change_maps_to_its_module(repo):
+def test_an_example_change_maps_to_its_module(repo: Path) -> None:
     """An example edit reruns its module's suite, not every module's."""
     base, head = commit(repo, {"examples/lambda-function-image/main.tf": "# changed\n"})
     result = run(repo, base, head)
@@ -144,17 +146,15 @@ def test_an_example_change_maps_to_its_module(repo):
     assert json.loads(result["test"]) == ["modules/lambda-function"]
 
 
-def test_the_longest_module_prefix_owns_an_example(repo):
+def test_the_longest_module_prefix_owns_an_example() -> None:
     """`lambda-function-image` is lambda-function's, never a shorter accidental prefix."""
     assert (
-        affected_modules.example_owner(
-            "lambda-function-image", ["lambda", "lambda-function"]
-        )
+        affected_modules.example_owner("lambda-function-image", ["lambda", "lambda-function"])
         == "lambda-function"
     )
 
 
-def test_the_workflow_file_forces_every_module(repo):
+def test_the_workflow_file_forces_every_module(repo: Path) -> None:
     """A workflow edit changes how everything is built, so nothing narrower is honest."""
     base, head = commit(repo, {".github/workflows/terraform-ci.yml": "name: CI\n"})
     result = run(repo, base, head)
@@ -166,31 +166,31 @@ def test_the_workflow_file_forces_every_module(repo):
     ]
 
 
-def test_the_shared_test_helper_forces_every_module(repo):
+def test_the_shared_test_helper_forces_every_module(repo: Path) -> None:
     """The override script rewrites every example's sources, so it reaches all of them."""
     base, head = commit(repo, {".github/scripts/local_module_override.py": "# v2\n"})
     assert run(repo, base, head)["all"] == "true"
 
 
-def test_a_root_tf_change_forces_every_module(repo):
+def test_a_root_tf_change_forces_every_module(repo: Path) -> None:
     """Root `versions.tf` sets the floor every module inherits."""
     base, head = commit(repo, {"versions.tf": 'terraform {\n  required_version = ">= 1.11"\n}\n'})
     assert run(repo, base, head)["all"] == "true"
 
 
-def test_a_path_outside_modules_and_examples_forces_every_module(repo):
+def test_a_path_outside_modules_and_examples_forces_every_module(repo: Path) -> None:
     """Anything unrecognised is assumed to move everything, which is the safe reading."""
     base, head = commit(repo, {"README.md": "# fixture two\n"})
     assert run(repo, base, head)["all"] == "true"
 
 
-def test_a_file_directly_under_modules_forces_every_module(repo):
+def test_a_file_directly_under_modules_forces_every_module(repo: Path) -> None:
     """A loose file at the top of `modules/` belongs to no single module."""
     base, head = commit(repo, {"modules/NOTES.md": "# notes\n"})
     assert run(repo, base, head)["all"] == "true"
 
 
-def test_a_relative_source_dependent_is_pulled_in(repo):
+def test_a_relative_source_dependent_is_pulled_in(repo: Path) -> None:
     """A module embedding another reruns whenever the embedded one changes."""
     write(
         repo,
@@ -206,7 +206,7 @@ def test_a_relative_source_dependent_is_pulled_in(repo):
     assert json.loads(result["test"]) == ["modules/http-api", "modules/staging-access-gate"]
 
 
-def test_the_dependent_map_is_transitive(repo):
+def test_the_dependent_map_is_transitive(repo: Path) -> None:
     """A chain of relative sources reaches every module above the one that changed."""
     write(
         repo,
@@ -229,14 +229,14 @@ def test_the_dependent_map_is_transitive(repo):
     ]
 
 
-def test_the_dependent_map_is_empty_without_relative_sources(repo):
+def test_the_dependent_map_is_empty_without_relative_sources(repo: Path) -> None:
     """This repository wires nothing together, so the map adds nothing."""
     modules = affected_modules.discover_modules(repo)
     dependents = affected_modules.build_dependents(repo, modules)
     assert all(not value for value in dependents.values())
 
 
-def test_a_test_suite_reading_another_module_pulls_in_its_owner(repo):
+def test_a_test_suite_reading_another_module_pulls_in_its_owner(repo: Path) -> None:
     """A `.tftest.hcl` run block sources relative to the module root, as terraform test does."""
     write(
         repo,
@@ -252,7 +252,7 @@ def test_a_test_suite_reading_another_module_pulls_in_its_owner(repo):
     assert json.loads(result["test"]) == ["modules/http-api", "modules/lambda-function"]
 
 
-def test_a_fixture_pointing_back_at_its_own_module_adds_no_dependent(repo):
+def test_a_fixture_pointing_back_at_its_own_module_adds_no_dependent(repo: Path) -> None:
     """Fixtures wrap their own module with `../../..`, which is not a dependency."""
     write(
         repo,
@@ -271,7 +271,7 @@ def test_a_fixture_pointing_back_at_its_own_module_adds_no_dependent(repo):
     assert all(not value for value in dependents.values())
 
 
-def test_a_fixture_reading_another_module_pulls_in_its_owner(repo):
+def test_a_fixture_reading_another_module_pulls_in_its_owner(repo: Path) -> None:
     """A fixture's `.tf` sources resolve against the fixture's own directory."""
     write(
         repo,
@@ -285,7 +285,7 @@ def test_a_fixture_reading_another_module_pulls_in_its_owner(repo):
     assert json.loads(run(repo, base, head)["modules"]) == ["http-api", "staging-access-gate"]
 
 
-def test_an_example_sourcing_a_changed_module_is_validated(repo):
+def test_an_example_sourcing_a_changed_module_is_validated(repo: Path) -> None:
     """An example wiring a second module breaks when that module's interface moves."""
     write(
         repo,
@@ -307,7 +307,7 @@ def test_an_example_sourcing_a_changed_module_is_validated(repo):
     ]
 
 
-def test_the_example_source_map_reads_every_local_module(repo):
+def test_the_example_source_map_reads_every_local_module(repo: Path) -> None:
     """Each fixture example sources only its own module until a test rewires one."""
     sources = affected_modules.build_example_sources(
         repo,
@@ -318,7 +318,7 @@ def test_the_example_source_map_reads_every_local_module(repo):
     assert sources["staging-access-gate-complete"] == {"staging-access-gate"}
 
 
-def test_the_node_flag_follows_its_module(repo):
+def test_the_node_flag_follows_its_module(repo: Path) -> None:
     """The node suite belongs to staging-access-gate and runs only when it is affected."""
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     assert run(repo, base, head)["node"] == "false"
@@ -327,7 +327,7 @@ def test_the_node_flag_follows_its_module(repo):
     assert run(repo, base, head)["node"] == "true"
 
 
-def test_the_python_flag_follows_its_module(repo):
+def test_the_python_flag_follows_its_module(repo: Path) -> None:
     """The pytest suite belongs to ses-forwarder and runs only when it is affected."""
     (repo / ".git" / "info" / "exclude").write_text("outputs.txt\nsummary.md\n", encoding="utf-8")
     base, head = commit(
@@ -344,11 +344,13 @@ def test_the_python_flag_follows_its_module(repo):
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     assert run(repo, base, head)["python"] == "false"
 
-    base, head = commit(repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"})
+    base, head = commit(
+        repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"}
+    )
     assert run(repo, base, head)["python"] == "true"
 
 
-def test_an_empty_diff_affects_nothing(repo):
+def test_an_empty_diff_affects_nothing(repo: Path) -> None:
     """Base equal to head is a known diff of zero files, not an unknown one."""
     head = git(repo, "rev-parse", "HEAD")
     result = run(repo, head, head)
@@ -361,15 +363,15 @@ def test_an_empty_diff_affects_nothing(repo):
     assert result["python"] == "false"
 
 
-def test_an_empty_base_yields_every_module(repo):
+def test_an_empty_base_yields_every_module(repo: Path) -> None:
     """An empty base means the diff cannot be trusted, so nothing is skipped."""
     head = git(repo, "rev-parse", "HEAD")
     result = run(repo, "", head)
     assert result["all"] == "true"
-    assert len(json.loads(result["modules"])) == 3
+    assert json.loads(result["modules"]) == ["http-api", "lambda-function", "staging-access-gate"]
 
 
-def test_the_zero_sha_yields_every_module(repo):
+def test_the_zero_sha_yields_every_module(repo: Path) -> None:
     """A first push carries the zero sha as `github.event.before`."""
     head = git(repo, "rev-parse", "HEAD")
     result = run(repo, "0" * 40, head)
@@ -377,7 +379,7 @@ def test_the_zero_sha_yields_every_module(repo):
     assert result["node"] == "true"
 
 
-def test_a_base_that_is_not_an_ancestor_yields_every_module(repo):
+def test_a_base_that_is_not_an_ancestor_yields_every_module(repo: Path) -> None:
     """A force push leaves a base off the branch, and a plain diff would under-report."""
     git(repo, "checkout", "-q", "-b", "side")
     write(repo, "modules/http-api/main.tf", "# side\n")
@@ -395,7 +397,7 @@ def test_a_base_that_is_not_an_ancestor_yields_every_module(repo):
     assert "ancestor" in result["reason"]
 
 
-def test_the_skip_list_is_dropped_from_validate(repo):
+def test_the_skip_list_is_dropped_from_validate(repo: Path) -> None:
     """A module needing a caller supplied provider alias cannot validate standalone."""
     write(repo, "modules/staging-dns/main.tf", 'resource "null_resource" "a" {}\n')
     write(repo, "modules/staging-dns/tests/basic.tftest.hcl", 'run "ok" {\n  command = plan\n}\n')
@@ -414,17 +416,17 @@ def test_the_skip_list_is_dropped_from_validate(repo):
     assert json.loads(result["test"]) == ["modules/staging-dns"]
 
 
-def test_a_module_without_tests_is_an_error(repo):
+def test_a_module_without_tests_is_an_error(repo: Path) -> None:
     """Every module must ship a suite, which the old discover job also enforced."""
     write(repo, "modules/orphan/main.tf", 'resource "null_resource" "a" {}\n')
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "orphan")
 
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
-    assert run(repo, base, head)["_code"] == 1
+    assert run(repo, base, head)["_code"] == "1"
 
 
-def test_the_step_summary_holds_a_path_to_modules_table(repo):
+def test_the_step_summary_holds_a_path_to_modules_table(repo: Path) -> None:
     """The summary is the record of why a module was or was not selected."""
     base, head = commit(
         repo,
@@ -440,19 +442,20 @@ def test_the_step_summary_holds_a_path_to_modules_table(repo):
     assert "examples/lambda-function-image/main.tf" in summary
 
 
-def test_the_real_repository_maps_every_example_to_a_module():
+def test_the_real_repository_maps_every_example_to_a_module() -> None:
     """A guard on this repository's own layout, not the fixture's."""
     repo_root = Path(__file__).resolve().parents[2]
     modules = affected_modules.discover_modules(repo_root)
     examples = affected_modules.discover_examples(repo_root)
-    assert modules and examples
+    assert modules
+    assert examples
     unowned = [
         example for example in examples if affected_modules.example_owner(example, modules) is None
     ]
     assert unowned == []
 
 
-def test_the_real_repository_reruns_github_actions_role_for_codeartifact():
+def test_the_real_repository_reruns_github_actions_role_for_codeartifact() -> None:
     """PLAT-313: the github-actions-role contract suite sources modules/codeartifact."""
     repo_root = Path(__file__).resolve().parents[2]
     modules = affected_modules.discover_modules(repo_root)
@@ -461,7 +464,7 @@ def test_the_real_repository_reruns_github_actions_role_for_codeartifact():
     assert "status-page" in dependents["spa-frontend"]
 
 
-def test_the_real_repository_validates_examples_wiring_a_changed_module():
+def test_the_real_repository_validates_examples_wiring_a_changed_module() -> None:
     """An http-api change has to validate the lambda-api example that wires it."""
     repo_root = Path(__file__).resolve().parents[2]
     modules = affected_modules.discover_modules(repo_root)

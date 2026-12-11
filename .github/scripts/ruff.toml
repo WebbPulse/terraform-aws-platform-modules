@@ -1,0 +1,14 @@
+target-version = "py313"
+line-length = 100
+
+[lint]
+select = ["ALL"]
+ignore = ["COM812", "CPY001"]
+
+[lint.per-file-ignores]
+"affected_modules.py" = ["T201"]
+"local_module_override.py" = ["T201"]
+"test_*.py" = ["S101"]
+
+[lint.pydocstyle]
+convention = "google"
