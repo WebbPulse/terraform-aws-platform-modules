@@ -23,6 +23,10 @@ locals {
 
   mfa_key_actions = ["kms:GenerateDataKey", "kms:Decrypt"]
 
+  mfa_provider_token_purpose = "oauth-provider-token"
+
+  mfa_encryption_context_purposes = var.mfa_encryption_context_purpose == null ? [] : distinct([var.mfa_encryption_context_purpose, local.mfa_provider_token_purpose])
+
   generated_mfa_key_policy = one(data.aws_iam_policy_document.mfa_key[*].json)
 
   mfa_policy_statement = merge(
@@ -35,7 +39,7 @@ locals {
     var.mfa_encryption_context_purpose == null ? {} : {
       Condition = {
         StringEquals = {
-          "kms:EncryptionContext:purpose" = var.mfa_encryption_context_purpose
+          "kms:EncryptionContext:purpose" = local.mfa_encryption_context_purposes
         }
       }
     },

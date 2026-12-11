@@ -223,8 +223,8 @@ run "the_role_gets_exactly_the_two_grants_the_identity_flows_need" {
   }
 
   assert {
-    condition     = local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"] == "totp"
-    error_message = "The pinned purpose must be totp, which is crypto.TOTP_ENCRYPTION_PURPOSE and what the package sends on every call."
+    condition     = contains(local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"], "totp")
+    error_message = "The pinned purposes must include totp, which is crypto.TOTP_ENCRYPTION_PURPOSE and what the package sends for every seed."
   }
 
   assert {
