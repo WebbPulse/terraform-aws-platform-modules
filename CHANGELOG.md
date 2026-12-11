@@ -7,6 +7,29 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.68.0
+
+Targets 2.68.0.
+
+### `staging-access-gate`: security headers on the gate's own responses
+
+**Plan change**: an in-place update of the gate's CloudFront function and of the login Lambda's
+code, and nothing else (SEC-47). The viewer-request function answers the login redirect, the API
+401 and any response the application handler returns without reaching the origin, so the
+distribution's response headers policy never applied to them. A ZAP baseline of
+staging.webbpulse.com flagged them for missing Strict-Transport-Security, Content-Security-Policy,
+Permissions-Policy and Cross-Origin-Embedder-Policy. Each of those responses now carries
+`strict-transport-security: max-age=31536000; includeSubDomains`, a CSP of `default-src 'none';
+frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, a Permissions-Policy that denies every
+listed feature, `cross-origin-opener-policy: same-origin`, `cross-origin-embedder-policy:
+require-corp`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. A header the
+application handler already sets is kept.
+
+The login Lambda sends the same set on every page and redirect. Its CSP is derived from the page
+markup: `style-src` allows only the pages' one inline style by SHA-256 hash, the sign-in-required
+page adds its redirect script to `script-src` by hash, and a page with no script allows none. The
+pages have no form, so `form-action` is `'none'`.
+
 ## 2.67.0
 
 Targets 2.67.0.
@@ -44,24 +67,9 @@ changed, ships in the org `.github` repository.
 
 ## 2.65.0
 
-Targets 2.65.0.
+`lambda-api`: a new `bootstrap_package` input, defaulting to a module-built `placeholder`, so the first
+apply needs no seeded S3 object (PLAT-171). No plan change for existing functions.
 
-### `lambda-api`: create functions from a module-built placeholder before the first build
-
-**No plan change** for existing functions (PLAT-171). A new `bootstrap_package` input says what
-`code_delivery = "ci"` creates each function from. `placeholder`, the new default, zips the module's
-`lambda/placeholder/package` on the runner and sends it with `CreateFunction`, so the first apply
-needs no object in S3 and a product can land the module and its zip CI in one PR. The package is a
-`run.sh` that answers the Web Adapter's readiness probe and refuses every invocation: a 503 for an
-HTTP request, a dropped connection for an event on the pass-through path so its source retries it.
-A placeholder alias never passes a `/health` smoke. `artifact` keeps the old behaviour, reading the
-seeded `artifact.s3_key`, for a product that wants real code on day one.
-
-`filename` joins the ignored code attributes, so an existing function plans no change whichever
-value is set, and the first deploy replaces either package. A function added later, such as a new
-worker, now starts on the placeholder rather than the seeded zip; set `bootstrap_package =
-"artifact"` to keep the old path. `terraform` delivery is unchanged and always reads `artifact`.
-Consumers that gate the module on a bootstrap variable (CarModPicker, Flagvane) can drop the gate.
 ## 2.64.1
 
 `identity`: the MFA grant's purpose condition admits `oauth-provider-token` as well as the MFA

@@ -357,3 +357,27 @@ run "an_api_path_prefix_without_a_leading_slash_is_rejected" {
 
   expect_failures = [var.api_path_prefix]
 }
+
+run "the_viewer_function_sends_security_headers_on_its_own_responses" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for header in [
+        "'strict-transport-security': 'max-age=31536000; includeSubDomains'",
+        "'content-security-policy': \"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\"",
+        "'permissions-policy': 'accelerometer=(), ",
+        "'cross-origin-opener-policy': 'same-origin'",
+        "'cross-origin-embedder-policy': 'require-corp'",
+        "'x-content-type-options': 'nosniff'",
+        "'referrer-policy': 'no-referrer'",
+      ] : strcontains(aws_cloudfront_function.gate.code, header)
+    ])
+    error_message = "The 302s and 401s the viewer-request function answers never reach the origin, so the distribution's response headers policy never applies to them. The function must carry HSTS, a CSP, a Permissions-Policy, COOP, COEP, nosniff and a referrer policy itself (SEC-47)."
+  }
+
+  assert {
+    condition     = length(regexall("return secured\\(", aws_cloudfront_function.gate.code)) == 3
+    error_message = "Every response the function generates, the application handler's, the API 401 and the login redirect, must go through secured() so none is sent without the security headers."
+  }
+}

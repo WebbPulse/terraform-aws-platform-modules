@@ -3,6 +3,15 @@ ${app_handler}
 var AUTH_PREFIX = '${auth_prefix}';
 var API_PREFIX = '${api_prefix}';
 var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var SECURITY_HEADERS = {
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'permissions-policy': 'accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-embedder-policy': 'require-corp',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+};
 
 /** Decodes CloudFront's URL-safe base64 alphabet into an ASCII string. */
 function decodePolicy(s) {
@@ -58,6 +67,21 @@ function sessionLooksLive(request) {
   return parseInt(match[1], 10) > Math.floor(Date.now() / 1000) + 30;
 }
 
+/**
+ * Adds the gate's security headers to a response this function answers itself,
+ * which never reaches the origin and so never gets the distribution's response
+ * headers policy. A header the response already sets is kept.
+ */
+function secured(response) {
+  response.headers = response.headers || {};
+  for (var name in SECURITY_HEADERS) {
+    if (!response.headers[name]) {
+      response.headers[name] = { value: SECURITY_HEADERS[name] };
+    }
+  }
+  return response;
+}
+
 /** Rebuilds the request query string, preserving multi-value parameters. */
 function queryString(request) {
   var parts = [];
@@ -97,7 +121,7 @@ async function handler(event) {
   if (!isApi) {
     var result = await appHandler(event);
     if (result && result.statusCode) {
-      return result;
+      return secured(result);
     }
     if (result) {
       request = result;
@@ -109,7 +133,7 @@ async function handler(event) {
   }
 
   if (isApi) {
-    return {
+    return secured({
       statusCode: 401,
       statusDescription: 'Unauthorized',
       headers: {
@@ -117,15 +141,15 @@ async function handler(event) {
         'cache-control': { value: 'no-store' },
       },
       body: '{"detail":"Staging access session required. Reload the page to sign in."}',
-    };
+    });
   }
 
-  return {
+  return secured({
     statusCode: 302,
     statusDescription: 'Found',
     headers: {
       location: { value: AUTH_PREFIX + 'login?next=' + encodeURIComponent(next) },
       'cache-control': { value: 'no-store' },
     },
-  };
+  });
 }

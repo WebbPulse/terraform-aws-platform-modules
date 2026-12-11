@@ -190,13 +190,44 @@ function evictedParentCookies(event) {
   return out;
 }
 
-/** Builds a payload 2.0 HTML response with no-store and hardening headers. */
+const PAGE_STYLE = 'body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:6rem auto;padding:0 1rem;color:#222}h1{font-size:1.4rem}a{color:#0a58ca}';
+const PERMISSIONS_POLICY = 'accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()';
+
+/** Returns the CSP source expression for the SHA-256 hash of an inline element's text. */
+function sha256Source(text) {
+  return `'sha256-${crypto.createHash('sha256').update(text, 'utf8').digest('base64')}'`;
+}
+
+/**
+ * Builds the Content-Security-Policy for a gate response: nothing loads but a page's
+ * own inline style and, when given, its one inline script, each pinned by hash. An
+ * empty body, such as a redirect, allows neither. The pages carry no form, so
+ * form-action is 'none'.
+ */
+function contentSecurityPolicy(body, script) {
+  const directives = ["default-src 'none'"];
+  if (body) {
+    directives.push(`style-src ${sha256Source(PAGE_STYLE)}`);
+  }
+  if (script) {
+    directives.push(`script-src ${sha256Source(script)}`);
+  }
+  directives.push("form-action 'none'", "frame-ancestors 'none'", "base-uri 'none'");
+  return directives.join('; ');
+}
+
+/** Builds a payload 2.0 HTML response with no-store and the gate's security headers; `extra.script` names the page's inline script for the CSP. */
 function respond(statusCode, body, extra = {}) {
   return {
     statusCode,
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'content-security-policy': contentSecurityPolicy(body, extra.script),
+      'permissions-policy': PERMISSIONS_POLICY,
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       ...(extra.headers || {}),
@@ -213,7 +244,7 @@ function redirect(location, cookies) {
 
 /** Renders the minimal HTML page used for every non-redirect response. */
 function page(title, message) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:6rem auto;padding:0 1rem;color:#222}h1{font-size:1.4rem}a{color:#0a58ca}</style></head><body><h1>${title}</h1><p>${message}</p></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${PAGE_STYLE}</style></head><body><h1>${title}</h1><p>${message}</p></body></html>`;
 }
 
 /** Signs a CloudFront custom policy for the cookie domain and returns the session cookies. */
@@ -364,7 +395,7 @@ function sessionRequired() {
   const script = `(function(){var l=${login},n=Date.now(),a=document.getElementById('l'),p=location.pathname,h=l+'?next='+encodeURIComponent(p+location.search);a.href=h;if(p.indexOf(${prefix})===0){return;}try{var t=Number(sessionStorage.getItem('${BOUNCE_KEY}'));if(t&&n-t<${BOUNCE_MS}){sessionStorage.removeItem('${BOUNCE_KEY}');return;}sessionStorage.setItem('${BOUNCE_KEY}',String(n));}catch(e){}location.replace(h);})();`;
   const body = page('Sign-in required', `This staging site needs a session. <a id="l" href="${AUTH_PREFIX}login">Sign in</a>.`)
     .replace('</body>', `<script>${script}</script></body>`);
-  return respond(200, body);
+  return respond(200, body, { script });
 }
 
 /** Escapes HTML special characters for interpolation into a page. */
