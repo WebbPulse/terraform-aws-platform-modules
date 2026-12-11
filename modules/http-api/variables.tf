@@ -803,8 +803,10 @@ variable "lambda_authorizers" {
 
 variable "identity_jwt_depends_on" {
   description = <<-EOT
-    What must already exist and already answer before the JWT authorizer is created. Pass the
-    identity function's module or resource value here.
+    What must already exist and already answer before the JWT authorizer is created. Pass scalar
+    attributes of the identity function, such as a lambda-api module's alias_arn and version, or
+    a lambda-function module's function_arn: each one carries its dependency on the resources
+    that produce it.
 
     This module already orders its own routes before the authorizer, so this is not about the
     routes. It is about the function behind them: UpdateFunctionConfiguration returns while
@@ -813,9 +815,18 @@ variable "identity_jwt_depends_on" {
     them makes CreateAuthorizer fetch a 404, and the failure is the same BadRequestException as
     having no route at all.
 
+    Whole module or resource values are refused. Depending on a whole lambda-api module also
+    pulls in its live-alias check, and production plans that did so failed with a Terraform
+    Cycle (PLAT-540).
+
     Leave it empty when the identity function is applied in an earlier run.
   EOT
 
   type    = any
   default = []
+
+  validation {
+    condition     = alltrue([for dependency in var.identity_jwt_depends_on : can(tostring(dependency))])
+    error_message = "identity_jwt_depends_on takes scalar attributes only, such as module.lambda_api.alias_arn and module.lambda_api.version, never a whole module or resource: depending on a whole lambda-api module is a Terraform Cycle through its live-alias check (PLAT-540)."
+  }
 }
