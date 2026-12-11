@@ -7,6 +7,32 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.69.0
+
+Targets 2.69.0.
+
+### `acm-certificate`: validate a subset of the names and optionally skip the wait
+
+**No plan change** (PLAT-495). Two opt-in inputs let the module issue a multi-tenant certificate
+whose names are not all in the caller's zone, which Watchlamp's status-page certificates need
+(UPTM-53).
+
+- `validation_record_domains` (`list(string)`, default `null`): only these covered names get a
+  validation record in `zone_id`. Null keeps today's behaviour of one record per covered domain.
+  Each entry must be `domain_name` or a `subject_alternative_names` entry, without repeats. A new
+  output, `unvalidated_domain_validation_options`, lists the validation options for the names left
+  out, so the caller can surface their CNAMEs to the tenant. With a subset, the validation resource
+  still waits on the whole certificate.
+- `wait_for_validation` (`bool`, default `true`): false plans no `aws_acm_certificate_validation`,
+  and `certificate_arn` returns the certificate's own ARN, which may not be issued yet.
+- `zone_id` is now required only when a record will be written, so `validation_record_domains =
+  []` works without one.
+
+At the defaults the plan is identical to 2.68.0: a root calling both versions with a single-host,
+an apex-plus-wildcard and a disabled certificate produces the same `resource_changes` and
+`output_changes` in `terraform show -json`, and `tests/partial_validation.tftest.hcl` pins the
+defaults.
+
 ## 2.68.0
 
 Targets 2.68.0.
@@ -46,24 +72,10 @@ role outside these modules that needs the same grant can call it directly.
 
 ## 2.66.0
 
-Targets 2.66.0.
-
-### `lambda-api`: warn when the live alias serves an older configuration
-
-**No plan change**; plans gain one read and, where it applies, a warning (PLAT-276). Under
-`code_delivery = "ci"`, an apply that changes memory, timeout, layers or environment updates
-`$LATEST` only, and the alias keeps serving the previously published version until the next deploy.
-Nothing reported that, so a configuration change could sit unserved for days. A new check block,
-`api_live_alias_serves_current_configuration`, reads the API alias's live version on every plan and
-warns with the fields that differ and a prompt to re-run the deploy workflow. Check blocks never
-fail a plan, and a failed read, as before the first apply, is a warning too.
-
-A root whose own `terraform test` loads the module (Waxtrail's `infra/tests`) must override
-`data.aws_lambda_function.api_live` or set `check_live_alias = false` when it bumps, because
-`terraform test` fails a run on a check warning and a mocked read never matches.
-
-The other half of PLAT-276, having the shared deploy workflow publish when only the configuration
-changed, ships in the org `.github` repository.
+`lambda-api`: a check block, `api_live_alias_serves_current_configuration`, warns when the live
+alias serves an older configuration than `$LATEST` under `code_delivery = "ci"` (PLAT-276). No plan
+change; a root whose own `terraform test` loads the module must override the read or set
+`check_live_alias = false`.
 
 ## 2.65.0
 

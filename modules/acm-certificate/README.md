@@ -31,7 +31,9 @@ module "site_certificate" {
 | `enabled` | Issue the certificate and its validation records; false plans nothing | `true` |
 | `domain_name` | Primary domain, the certificate's common name | required |
 | `subject_alternative_names` | Extra domains the certificate also covers | `[]` |
-| `zone_id` | Zone the validation records are written into; required when `enabled` | `null` |
+| `zone_id` | Zone the validation records are written into; required when `enabled` and any record is written | `null` |
+| `validation_record_domains` | Covered domains that get a record in `zone_id`; null means every covered domain | `null` |
+| `wait_for_validation` | Plan the validation resource that holds the apply until ACM issues | `true` |
 | `validation_record_ttl` | TTL in seconds on each validation record | `60` |
 | `allow_overwrite` | Take over a validation record that already exists in the zone | `true` |
 | `tags` | Tags for the certificate, merged over `default_tags` | `{}` |
@@ -40,9 +42,10 @@ module "site_certificate" {
 
 | Name | Description |
 | --- | --- |
-| `certificate_arn` | ARN from the validation resource, so it is set only once issued; null when disabled |
+| `certificate_arn` | ARN from the validation resource, so it is set only once issued; the certificate's own ARN when `wait_for_validation` is false; null when disabled |
 | `domain_validation_options` | What ACM asked to have proven, one entry per covered domain |
 | `validation_record_fqdns` | FQDNs of the validation records this module wrote |
+| `unvalidated_domain_validation_options` | Validation options for covered domains outside `validation_record_domains`, for the caller or the domain's owner to publish |
 
 ## Gotchas
 
@@ -55,7 +58,13 @@ module "site_certificate" {
 - When the zone is a delegated child created in the same run, put `depends_on` on the zone module,
   or ACM queries the parent resolvers for a record they have never heard of. `depends_on` cannot
   name an output, so depend on the module itself.
-- Every covered domain must validate inside the single `zone_id`; the module cannot spread
-  validation records across zones.
+- Every domain that gets a record must validate inside the single `zone_id`; the module cannot
+  spread validation records across zones. For a certificate that also covers names in zones the
+  caller does not own, such as tenant custom domains, set `validation_record_domains` to the names
+  in `zone_id` and hand `unvalidated_domain_validation_options` to whoever publishes the rest.
+- With a subset, the validation resource still waits for the whole certificate, which only works
+  when the other names already validate elsewhere. For a certificate whose names may validate long
+  after the apply, set `wait_for_validation = false`; `certificate_arn` is then the certificate's
+  own ARN and may not be issued yet, so do not attach it until ACM reports it issued.
 - This module is excluded from `terraform validate` in CI because it needs a caller-supplied
   provider alias. Validate it through a consumer or an example that passes `aws.records`.

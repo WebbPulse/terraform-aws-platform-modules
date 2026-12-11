@@ -21,15 +21,39 @@ variable "subject_alternative_names" {
 }
 
 variable "zone_id" {
-  description = "Route 53 hosted zone the DNS validation records are written into, through the aws.records provider. Every covered domain must validate inside this one zone."
+  description = "Route 53 hosted zone the DNS validation records are written into, through the aws.records provider. Every domain that gets a record, all covered domains unless validation_record_domains narrows them, must validate inside this one zone. May be null only when the module writes no record."
   type        = string
   default     = null
   nullable    = true
 
   validation {
-    condition     = !var.enabled || var.zone_id != null
-    error_message = "zone_id must be set when enabled is true: DNS validation cannot complete without somewhere to write the validation records."
+    condition     = !var.enabled || var.zone_id != null || try(length(var.validation_record_domains) == 0, false)
+    error_message = "zone_id must be set when enabled is true and any validation record will be written: DNS validation cannot complete without somewhere to write the validation records. Set validation_record_domains = [] to write none."
   }
+}
+
+variable "validation_record_domains" {
+  description = "Covered domains whose validation record this module writes into zone_id. Null, the default, writes a record for every covered domain. A list writes records only for those names and leaves the rest, such as tenant custom domains in zones the caller does not own, to be validated elsewhere from the unvalidated_domain_validation_options output. Each entry must be domain_name or one of subject_alternative_names."
+  type        = list(string)
+  default     = null
+  nullable    = true
+
+  validation {
+    condition     = alltrue([for d in(var.validation_record_domains == null ? [] : var.validation_record_domains) : contains(concat([var.domain_name], var.subject_alternative_names), d)])
+    error_message = "Every validation_record_domains entry must be domain_name or one of subject_alternative_names: ACM asks for a record only for the names the certificate covers."
+  }
+
+  validation {
+    condition     = var.validation_record_domains == null ? true : length(distinct(var.validation_record_domains)) == length(var.validation_record_domains)
+    error_message = "validation_record_domains must not repeat a name."
+  }
+}
+
+variable "wait_for_validation" {
+  description = "Create the aws_acm_certificate_validation resource that holds the apply until ACM issues the certificate. False skips it, for a certificate whose names may validate long after the apply, such as one issued only so ACM hands out validation CNAMEs for tenants to publish. certificate_arn is then the certificate's own arn, which may not be issued yet."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "validation_record_ttl" {
