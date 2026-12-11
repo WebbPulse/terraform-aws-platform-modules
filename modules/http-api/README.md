@@ -118,6 +118,24 @@ the staging wiring is unchanged.
 `lambda_invoke_arn`. `result_ttl_seconds` defaults to 0, the uncached path, and caching needs
 `identity_sources`.
 
+## Granting the e2e suite its reads
+
+The shared `webbpulse.e2e` suite reads the live routes and authorizers with `apigateway:GET` and
+finds each probe's access log entry with `logs:FilterLogEvents`. `e2e_reader_policy_statements`
+carries both grants in the `github-actions-role` `policy_statements` shape, so concat it into
+whichever role runs the suite instead of building the ARNs by hand:
+
+```hcl
+module "github_actions_role" {
+  source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
+
+  policy_statements = concat(
+    local.deploy_statements,
+    module.api.e2e_reader_policy_statements,
+  )
+}
+```
+
 ## Inputs
 
 | Name | Description | Default |
@@ -238,6 +256,7 @@ identity_jwt = object({
 | `lambda_permission_statement_ids` | `statement_id` of each invoke permission, keyed by `integrations` key |
 | `access_log_group_name` | Access log group name |
 | `access_log_group_arn` | Access log group ARN |
+| `e2e_reader_policy_statements` | `github-actions-role` `policy_statements` the shared `webbpulse.e2e` suite needs: `apigateway:GET` on the API and `/*` (sid `E2EReadGatewayRoutes`, gateway route coverage) and `logs:FilterLogEvents` on the access log group and `:*` (sid `E2EReadAccessLog`, access log checks) |
 | `domain_name` | The custom hostname, null when none was configured |
 | `custom_domain_target_domain_name` | Regional hostname to alias to, null when no custom domain |
 | `custom_domain_hosted_zone_id` | Hosted zone id of that hostname, null when no custom domain |

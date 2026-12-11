@@ -66,6 +66,11 @@ output "access_log_group_arn" {
   value       = aws_cloudwatch_log_group.access.arn
 }
 
+output "e2e_reader_policy_statements" {
+  description = "IAM statements, in the github-actions-role policy_statements shape, that the shared webbpulse.e2e suite needs against this API: apigateway:GET on the API ARN and its /* subresources, for the gateway route coverage check (webbpulse.e2e.gateway reads the live routes and authorizers), and logs:FilterLogEvents on the access log group ARN and its :* streams, for the access log check (webbpulse.e2e.access_log reads which route key and integration served each probe). Sids are E2EReadGatewayRoutes and E2EReadAccessLog, so concat them into a policy that has no statements of those names. Role-agnostic: attach them to whichever role runs the e2e suite."
+  value       = local.e2e_reader_policy_statements
+}
+
 output "domain_name" {
   description = "The custom hostname, null when none was configured."
   value       = var.domain_name

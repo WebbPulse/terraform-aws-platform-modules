@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.75.0
+
+Targets 2.75.0.
+
+### `http-api`: `e2e_reader_policy_statements` output for the e2e suite's reads
+
+**No plan change** (PLAT-233). The shared `webbpulse.e2e` suite reads the live routes and
+authorizers for its gateway route coverage check and filters the access log for the route key and
+integration that served each probe. Every API product granted that by hand, in drifting ARN forms,
+and Standupless rebuilt the log group ARN from a string that would break silently on a rename.
+
+The new output carries both grants in the `github-actions-role` `policy_statements` shape:
+`E2EReadGatewayRoutes`, `apigateway:GET` on `api_arn` and `api_arn/*`, and `E2EReadAccessLog`,
+`logs:FilterLogEvents` on `access_log_group_arn` and its `:*` streams. Concat it into whichever role
+runs the suite and delete the local copy. A product that built the gateway ARN from `api_id` sees
+the same strings; one that had no `E2EReadAccessLog` gains it.
+
 ## 2.74.0
 
 Targets 2.74.0.
@@ -53,21 +70,9 @@ the shell; set `spa_fallback_error_codes = []` to let the 404 reach the viewer.
 
 ## 2.72.0
 
-Targets 2.72.0.
-
-### `http-api`: `identity_jwt_depends_on` takes scalar attributes only
-
-**No plan change** for a root that already passes scalars. A whole module or resource value in
-`identity_jwt_depends_on` now fails validation at plan time (PLAT-540). Passing a whole `lambda-api`
-module pulled its live-alias check (2.66.0) into the authorizer's dependencies, and production plans
-in native `identity_jwt_mode` failed with a Terraform Cycle; staging, in `gate` mode, passed an empty
-list and never saw it.
-
-To upgrade, replace each whole value with the attributes that carry the ordering you need:
-
-- a `lambda-api` module: `module.lambda_api.alias_arn` and `module.lambda_api.version`;
-- a `lambda-function` module: `function_arn` and `version`;
-- a resource such as an `aws_iam_role_policy`: its `id`.
+`http-api`: `identity_jwt_depends_on` takes scalar attributes only; a whole module or resource value
+fails validation, because it pulled `lambda-api`'s live-alias check into a Terraform Cycle (PLAT-540).
+No plan change for a root that already passes scalars.
 
 ## 2.71.0
 
