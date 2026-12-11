@@ -47,11 +47,6 @@ run "the_api_function_runs_run_sh_behind_the_pinned_web_adapter" {
     })
     error_message = "The adapter's exec wrapper, port and readiness path must be set."
   }
-
-  assert {
-    condition     = aws_lambda_function.ci_managed["api"].s3_object_version == null && aws_lambda_function.ci_managed["api"].source_code_hash == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
-    error_message = "An empty object version from an unversioned bucket must be dropped, and the hash passed through."
-  }
 }
 
 run "adapter_inputs_and_app_environment_merge" {

@@ -19,19 +19,9 @@ variable "artifact_s3_bucket" {
 }
 
 variable "artifact_s3_key" {
-  description = "s3-key output of the python-lambda-zip workflow, lambda/<artifact-name>/<content-hash>.zip."
+  description = "Any key under the artifact prefix the python-lambda-zip workflow uploads to, lambda/<artifact-name>/. The placeholder bootstrap never reads it; its directory is the prefix the deploy job may read."
   type        = string
-}
-
-variable "artifact_s3_object_version" {
-  description = "s3-object-version output of the python-lambda-zip workflow, empty on an unversioned bucket."
-  type        = string
-  default     = ""
-}
-
-variable "artifact_source_code_hash" {
-  description = "source-code-hash output of the python-lambda-zip workflow."
-  type        = string
+  default     = "lambda/example-production-api/bootstrap.zip"
 }
 
 locals {
@@ -57,10 +47,8 @@ module "api_lambda" {
   name = local.name
 
   artifact = {
-    s3_bucket         = var.artifact_s3_bucket
-    s3_key            = var.artifact_s3_key
-    s3_object_version = var.artifact_s3_object_version
-    source_code_hash  = var.artifact_source_code_hash
+    s3_bucket = var.artifact_s3_bucket
+    s3_key    = var.artifact_s3_key
   }
 
   api_role = {

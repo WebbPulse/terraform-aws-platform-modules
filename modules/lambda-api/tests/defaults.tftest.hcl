@@ -24,7 +24,7 @@ override_data {
   }
 }
 
-run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_bootstrap_artifact" {
+run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_placeholder" {
   command = plan
 
   assert {
@@ -53,8 +53,8 @@ run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_bootstrap_arti
   }
 
   assert {
-    condition     = aws_lambda_function.ci_managed["api"].s3_bucket == "example-test-lambda-artifacts" && aws_lambda_function.ci_managed["api"].s3_key == "lambda/example-test-api/0123abcd.zip"
-    error_message = "The bootstrap package must come from the artifact bucket and key unchanged."
+    condition     = aws_lambda_function.ci_managed["api"].s3_bucket == null && aws_lambda_function.ci_managed["api"].filename == data.archive_file.placeholder[0].output_path
+    error_message = "ci delivery must create the function from the module's placeholder zip by default, reading nothing from S3."
   }
 
   assert {
