@@ -82,8 +82,8 @@ async function gateTests(gate, ev) {
 /** Asserts that every inline style and script in `body` is allowed by hash and nothing else is. */
 function assertCspMatchesMarkup(r, label) {
   const d = assertHeaderSet((name) => r.headers[name], `login ${label}`);
-  const styles = [...r.body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
-  const scripts = [...r.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const styles = [...r.body.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi)].map((m) => m[1]);
+  const scripts = [...r.body.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1]);
   assert.deepStrictEqual(d['style-src'] || [], styles.map(sha256Source), `login ${label}: style-src pins the page's inline style`);
   assert.deepStrictEqual(d['script-src'] || [], scripts.map(sha256Source), `login ${label}: script-src pins the page's inline script, and only a page with one gets it`);
   assert(!/\sstyle=|\son[a-z]+=|<form|<img|<link|<iframe/i.test(r.body), `login ${label}: no markup the CSP would block`);

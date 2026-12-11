@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 /** Runs the page script as a browser at `pathname` + `search` would, returning where it navigated. */
 function runPage(body, { pathname, search = '', storage = {}, now = 1_000_000, storageThrows = false }) {
-  const script = body.match(/<script>([\s\S]*)<\/script>/)[1];
+  const script = body.match(/<script\b[^>]*>([\s\S]*)<\/script\b[^>]*>/i)[1];
   const link = { href: '' };
   let replaced = null;
   const sessionStorage = {
