@@ -45,6 +45,13 @@ resource "aws_iam_role_policy_attachment" "additional" {
   policy_arn = each.value.policy_arn
 }
 
+module "dynamodb_access_policy" {
+  source   = "../dynamodb-access-policy"
+  for_each = local.dynamodb_access_roles
+
+  access = each.value
+}
+
 resource "aws_iam_policy" "dynamodb_access" {
   for_each = local.dynamodb_access_roles
 

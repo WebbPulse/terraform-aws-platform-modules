@@ -7,6 +7,20 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.67.0
+
+Targets 2.67.0.
+
+### `dynamodb-access-policy`: one DynamoDB grant builder for `lambda-function` and `lambda-api`
+
+**No plan change** (PLAT-308). `lambda-function` and `lambda-api` each rendered the same three-tier
+DynamoDB policy from their own copy of the action lists, so a change to one tier had to be made
+twice and could drift. The builder now lives in a new resource-free module,
+`modules/dynamodb-access-policy`, which takes `access = { read_write, read_only, streams }` and
+returns `json` and `enabled`. Both modules call it, and their inputs, outputs and the rendered
+documents are byte-for-byte unchanged; their existing `dynamodb_access` tests pass unmodified. A
+role outside these modules that needs the same grant can call it directly.
+
 ## 2.66.0
 
 Targets 2.66.0.
@@ -50,23 +64,8 @@ worker, now starts on the placeholder rather than the seeded zip; set `bootstrap
 Consumers that gate the module on a bootstrap variable (CarModPicker, Flagvane) can drop the gate.
 ## 2.64.1
 
-Targets 2.64.1.
-
-### `identity`: the MFA grant admits the `oauth-provider-token` purpose
-
-**Plan change** for every consumer with the MFA key (PLAT-139). webbpulse-python seals a linked
-provider's refresh token under the MFA key with encryption context purpose `oauth-provider-token`,
-and `purge_user` opens it with that purpose to revoke it before deleting the row. The `"mfa"` grant
-pinned purpose to `mfa_encryption_context_purpose` alone, `"totp"` by default, so KMS refused both
-calls on every role, and the purge logged the failure and deleted the rows without revoking. The
-`StringEquals` condition on `kms:EncryptionContext:purpose` now lists both values, in the role
-policy (`identity_role_name`, every `additional_identity_roles` entry holding `"mfa"`, and the
-`mfa_policy_json` output) and in the generated key policy statement for `identity_role_arn`. A null
-`mfa_encryption_context_purpose` still omits the condition. No input changes.
-
-Expect in-place updates of the `identity-mfa` and `identity-<key>-mfa` inline policies and of the
-MFA key's policy. A purge worker that should revoke provider tokens needs
-`grants = ["tables", "mfa"]`.
+`identity`: the MFA grant's purpose condition admits `oauth-provider-token` as well as the MFA
+purpose, so purges can revoke provider tokens (PLAT-139). Plan change: in-place MFA policy updates.
 
 ## 2.64.0
 
