@@ -51,9 +51,11 @@ variable "artifact" {
       s3_key             s3-key, lambda/<artifact-name>/<content-hash>.zip
       s3_object_version  s3-object-version, empty on an unversioned bucket
       source_code_hash   source-code-hash, the base64 SHA-256 of the stored zip
-    An empty s3_object_version or source_code_hash is treated as unset. With code_delivery ci this
-    is only the bootstrap package the functions are created from: changing it later is ignored and
-    replaces nothing. Its key's directory is the prefix deploy_policy_json lets the deploy job read.
+    An empty s3_object_version or source_code_hash is treated as unset. With code_delivery ci the
+    object is read only when bootstrap_package is artifact, as the package the functions are
+    created from; changing it later is ignored and replaces nothing. With the default placeholder
+    the key need not exist yet. Either way its key's directory is the prefix deploy_policy_json
+    lets the deploy job read.
   EOT
 
   type = object({
@@ -592,4 +594,29 @@ variable "tags" {
   description = "Extra tags on every resource this module creates, on top of the provider's default_tags."
   type        = map(string)
   default     = {}
+}
+
+variable "bootstrap_package" {
+  description = <<-EOT
+    What code_delivery ci creates each function from before its first deploy.
+      placeholder  the default. A small zip the module builds locally and uploads with the
+                   CreateFunction call itself, so the first apply needs no object in S3 and can
+                   land in the same PR as the product's zip CI. A Web Adapter function gets a
+                   server that passes the adapter's readiness probe and answers every invocation
+                   with 503, or drops an event on the pass-through path so its source retries it;
+                   a Python handler raises. Nothing it serves looks deployed.
+      artifact     the object at artifact.s3_bucket/artifact.s3_key, which must already exist:
+                   for a product that wants its real code on day one, seeded by the
+                   python-lambda-zip workflow's seed-bootstrap-key.
+    Either way Terraform ignores the code once the function exists, so switching it, or the
+    deploy job replacing the code, changes nothing on an existing function. Ignored under
+    code_delivery terraform, which always reads artifact.
+  EOT
+  type        = string
+  default     = "placeholder"
+
+  validation {
+    condition     = contains(["placeholder", "artifact"], var.bootstrap_package)
+    error_message = "bootstrap_package must be placeholder or artifact."
+  }
 }

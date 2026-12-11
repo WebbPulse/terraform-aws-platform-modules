@@ -7,6 +7,26 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.65.0
+
+Targets 2.65.0.
+
+### `lambda-api`: create functions from a module-built placeholder before the first build
+
+**No plan change** for existing functions (PLAT-171). A new `bootstrap_package` input says what
+`code_delivery = "ci"` creates each function from. `placeholder`, the new default, zips the module's
+`lambda/placeholder/package` on the runner and sends it with `CreateFunction`, so the first apply
+needs no object in S3 and a product can land the module and its zip CI in one PR. The package is a
+`run.sh` that answers the Web Adapter's readiness probe and refuses every invocation: a 503 for an
+HTTP request, a dropped connection for an event on the pass-through path so its source retries it.
+A placeholder alias never passes a `/health` smoke. `artifact` keeps the old behaviour, reading the
+seeded `artifact.s3_key`, for a product that wants real code on day one.
+
+`filename` joins the ignored code attributes, so an existing function plans no change whichever
+value is set, and the first deploy replaces either package. A function added later, such as a new
+worker, now starts on the placeholder rather than the seeded zip; set `bootstrap_package =
+"artifact"` to keep the old path. `terraform` delivery is unchanged and always reads `artifact`.
+Consumers that gate the module on a bootstrap variable (CarModPicker, Flagvane) can drop the gate.
 ## 2.64.1
 
 Targets 2.64.1.
@@ -48,27 +68,8 @@ that role's inline policy. A consumer whose policy already has a statement with 
 
 ## 2.63.0
 
-Targets 2.63.0.
-
-### `github-actions-role`: keep every grant live while statements move to presets
-
-**No plan change** for existing consumers; the change is in apply ordering only (PLAT-439).
-Moving the last statement out of `policy_statements` into a preset such as `codeartifact_read = {}`
-takes the inline policy from count 1 to 0. Terraform did not order that delete after the new preset
-policy and attachment; it ordered the preset policy's creation after the delete, so the role lost
-the moved grant for the length of the apply. CarModPicker #823 hit it: a CI job in that window got
-`AccessDeniedException` on `codeartifact:GetAuthorizationToken` and release PR #821 went red. The
-inline policy now has `create_before_destroy`, which makes its delete wait for the new attachments.
-A partial move, where the inline policy shrinks but remains, was already ordered by the existing
-`depends_on` and stays that way.
-
-A consumer still carrying preset-covered statements inline can bump and move in one apply,
-provided its workspace has applied on 2.52.0 or later, which records the inline policy's dependency
-on the attachments. A workspace last applied on an older release should take the bump alone first.
-
-`create_before_destroy` carries over to the role and the managed policies the inline policy depends
-on. IAM names are unique regardless of path, so changing only `role_path` now fails with
-`EntityAlreadyExists`; change `role_name` in the same apply.
+`github-actions-role`: the inline policy is `create_before_destroy`, so moving statements into
+presets keeps every grant live through the apply (PLAT-439). No plan change.
 
 ## 2.62.0
 

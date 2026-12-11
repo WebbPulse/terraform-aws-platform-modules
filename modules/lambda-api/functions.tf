@@ -24,10 +24,11 @@ resource "aws_lambda_function" "ci_managed" {
 
   reserved_concurrent_executions = each.value.reserved_concurrent_executions
 
-  s3_bucket         = local.artifact.s3_bucket
-  s3_key            = local.artifact.s3_key
-  s3_object_version = local.artifact.s3_object_version
-  source_code_hash  = local.artifact.source_code_hash
+  s3_bucket         = local.bootstrap.s3_bucket
+  s3_key            = local.bootstrap.s3_key
+  s3_object_version = local.bootstrap.s3_object_version
+  filename          = local.bootstrap.filename
+  source_code_hash  = local.bootstrap.source_code_hash
 
   ephemeral_storage {
     size = each.value.ephemeral_storage_size
@@ -75,7 +76,7 @@ resource "aws_lambda_function" "ci_managed" {
   tags = local.tags
 
   lifecycle {
-    ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash]
+    ignore_changes = [s3_bucket, s3_key, s3_object_version, filename, source_code_hash]
 
     precondition {
       condition     = length(jsonencode(each.value.environment_variables)) <= 4096

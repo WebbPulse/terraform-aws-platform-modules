@@ -10,7 +10,8 @@ server, then turns each API Gateway event into an HTTP request to it, so no Mang
 shim is needed.
 
 By default the application's deploy workflow ships code, not Terraform: Terraform creates the
-functions once from a bootstrap zip and then leaves the code and the aliases alone. The artifact
+functions once from a small placeholder zip the module builds itself, then leaves the code and the
+aliases alone, so the module and the product's zip CI can land in one PR. The artifact
 bucket is the environment's, made by WebbPulse-Platform, and is not created here.
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api`.
@@ -25,10 +26,8 @@ module "api_lambda" {
   name = "example-production"
 
   artifact = {
-    s3_bucket         = var.artifact_s3_bucket
-    s3_key            = var.artifact_s3_key
-    s3_object_version = var.artifact_s3_object_version
-    source_code_hash  = var.artifact_source_code_hash
+    s3_bucket = var.artifact_s3_bucket
+    s3_key    = "lambda/example-production-api/bootstrap.zip"
   }
 
   api_role = {
@@ -72,10 +71,12 @@ A runnable example, with an SQS consumer wired to a worker alias, is in
 
 ### `code_delivery = "ci"`, the default
 
-Terraform creates each function from `artifact` without publishing, and points every alias at
-`$LATEST`. From then on it ignores the function's `s3_bucket`, `s3_key`, `s3_object_version` and
-`source_code_hash`, and each alias's `function_version`. Changing the bootstrap `artifact` after
-the first apply is therefore ignored: it plans no change and replaces nothing.
+Terraform creates each function from its bootstrap package (see
+[The bootstrap package](#the-bootstrap-package)) without publishing, and points every alias at
+`$LATEST`. From then on it ignores the function's `s3_bucket`, `s3_key`, `s3_object_version`,
+`filename` and `source_code_hash`, and each alias's `function_version`. Changing the bootstrap
+`artifact` or `bootstrap_package` after the first apply is therefore ignored: it plans no change and
+replaces nothing.
 
 The application's deploy workflow is the only publisher. After the build uploads the zip, it
 publishes each function, which takes the new code and the function's current configuration into one
@@ -115,7 +116,7 @@ older version number.
 A plane apply that changes configuration (environment, layers, memory, timeout, VPC) lands on
 `$LATEST` only. The aliases keep serving the old version until the next deploy. After such an apply,
 re-run the app's deploy workflow (`workflow_dispatch`) to publish the new configuration with the
-current code. Until the first deploy, every alias serves `$LATEST`, the bootstrap zip.
+current code. Until the first deploy, every alias serves `$LATEST`, the bootstrap package.
 
 ### `code_delivery = "terraform"`
 
@@ -150,22 +151,46 @@ they are:
 | `s3_object_version` | `s3-object-version` | Version id, empty on an unversioned bucket; empty is treated as unset |
 | `source_code_hash` | `source-code-hash` | Base64 SHA-256 of the stored zip, 44 characters. The hex `content-hash` is refused |
 
-With `ci` delivery this is the bootstrap zip, read once. Its key's directory, `lambda/<artifact-name>`,
+With `ci` delivery the object is read only when `bootstrap_package = "artifact"`, once. Either way
+its key's directory, `lambda/<artifact-name>`,
 is the prefix `deploy_policy_json` lets the deploy job read; set `deploy_artifact_s3_prefix` to
 widen it. Every function reads the same zip, so the API and the workers always run one build.
 
-### Seeding the artifact before the first apply
+### The bootstrap package
 
-The object at `artifact.s3_bucket`/`artifact.s3_key` must already exist when the first apply creates
-the functions. `CreateFunction` reads it during the call, so a missing key fails that apply, and the
-deploy job that would upload a build runs only after the functions exist. Seed it once per
-environment by having the build's publish step copy the zip it built to
-`lambda/<artifact-name>/bootstrap.zip` whenever that key is missing, and point `artifact.s3_key`
-there. Later builds leave the seed alone, and `ci` delivery never reads it again after the first
-apply. The shared Artifacts `python-lambda-zip.yml` workflow does this when you set its
+With `ci` delivery the functions need code to exist before the deploy job can ship any, and that job
+runs only after they exist. `bootstrap_package` says where the first code comes from.
+
+`placeholder`, the default, needs nothing in S3. The module zips `lambda/placeholder/package` on the
+Terraform runner and sends it with the `CreateFunction` call, so the module and the product's zip
+CI can merge in one PR and apply in each environment without waiting on a first build, and the run
+role needs no write on the artifact bucket. `artifact.s3_key` can name an object that does not exist
+yet: only its directory is used, as the deploy job's read prefix. The package is a `run.sh` that
+starts a small Python server behind the Web Adapter:
+
+- The adapter's readiness probe gets a 200, so init completes.
+- Every invocation the adapter forwards gets a 503 with `Retry-After: 60` and a JSON message naming
+  the placeholder. A smoke test of `/health` fails, so a placeholder-only alias never counts as
+  deployed.
+- An event on the pass-through path (`AWS_LWA_PASS_THROUGH_PATH`, `/events` by default) has its
+  connection dropped, so the invocation fails and the queue or stream retries it rather than losing
+  it.
+- A function whose handler is not `run.sh`, such as a Python-handler worker or a Web Adapter worker
+  with its own script, fails init or import until the deploy. That also fails each invocation, so
+  its event source retries it.
+
+`artifact` creates every function from the object at `artifact.s3_bucket`/`artifact.s3_key`, which
+must already exist when the first apply runs: `CreateFunction` reads it during the call. Use it for
+a product that wants its real code serving from the first apply. Seed it by having the build's
+publish step copy the zip it built to `lambda/<artifact-name>/bootstrap.zip` whenever that key is
+missing. The shared Artifacts `python-lambda-zip.yml` workflow does this when you set its
 `seed-bootstrap-key` input to `artifact.s3_key`: it copies the uploaded zip there only when the key
 is missing, never overwrites it, and reports `bootstrap-seeded`. See
 [Seeding the bootstrap object](https://github.com/WebbPulse/WebbPulse-Artifacts/blob/84fd30388f224ceecf8317646ce03856b98f29c2/README.md#seeding-the-bootstrap-object).
+
+Both are read once. Switching `bootstrap_package` on an existing function plans no change, and the
+first deploy replaces either package. `terraform` delivery ignores `bootstrap_package` and always
+reads `artifact`.
 
 ## Handler contract
 
@@ -400,7 +425,8 @@ The apply calls `iam:CreateRole`, `iam:PutRolePolicy`, `iam:AttachRolePolicy` an
 `UpdateFunctionCode` (`terraform` delivery), `PublishVersion`, `CreateAlias`, `UpdateAlias`,
 `AddPermission`, `PutFunctionConcurrency` and `InvokeFunction` (the pruner, `terraform` delivery);
 `events:PutRule` and `PutTargets`; `logs:CreateLogGroup` and `PutRetentionPolicy`; the matching
-deletes and tags; and `s3:GetObject` (plus `GetObjectVersion`) on the bootstrap zip. The plan reads
+deletes and tags; and, with `bootstrap_package = "artifact"` or `terraform` delivery, `s3:GetObject`
+(plus `GetObjectVersion`) on the artifact. The plan reads
 the same resources with `Get*`, `List*` and `Describe*` calls.
 
 In WebbPulse-Platform the app accounts' run roles (for example `CarModPicker-Terraform`) carry
@@ -529,8 +555,9 @@ entirely, or `warm_ping = false` to turn it off.
 | Name | Description | Default |
 | --- | --- | --- |
 | `name` | Prefix of every derived name, up to 54 characters | required |
-| `artifact` | `{ s3_bucket, s3_key, s3_object_version, source_code_hash }` from the artifacts workflow; the bootstrap zip under `ci` delivery | required |
+| `artifact` | `{ s3_bucket, s3_key, s3_object_version, source_code_hash }` from the artifacts workflow; under `ci` delivery the bootstrap zip only with `bootstrap_package = "artifact"`, otherwise just the deploy job's bucket and key prefix | required |
 | `code_delivery` | `ci` (the deploy job publishes) or `terraform` (each apply publishes) | `"ci"` |
+| `bootstrap_package` | What `ci` delivery creates functions from: `placeholder`, a module-built zip needing nothing in S3, or `artifact`, the existing object | `"placeholder"` |
 | `function_name` | API function name; null for `<name>-api` | `null` |
 | `deploy_artifact_s3_prefix` | S3 prefix `deploy_policy_json` grants reads under; null for the bootstrap key's directory | `null` |
 | `handler` | Startup script at the zip root; a Python `module.attribute` when the adapter is off | `"run.sh"` |
