@@ -244,6 +244,13 @@ variable "not_found_page_path" {
   }
 }
 
+variable "missing_objects_return_404" {
+  description = "Grant CloudFront s3:ListBucket on the bucket, scoped to this distribution, so S3 answers a missing key with 404 rather than 403. Use it where a client must tell a missing object from a forbidden one, such as per-tenant JSON documents. A 404 listed in spa_fallback_error_codes still becomes the SPA shell with a 200, so pair it with spa_fallback_error_codes = [] or [403] to let the 404 reach the viewer. access_gate and not_found_page_path already grant the same statement. False, the default, plans no change."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "error_caching_min_ttl" {
   description = "Seconds CloudFront caches the SPA fallback response for each error code in spa_fallback_error_codes, and the not_found_page_path response when that is set."
   type        = number

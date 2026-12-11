@@ -59,6 +59,7 @@ module "frontend" {
 | `forwarded_values` | Legacy cache settings used only in `forwarded_values` mode | `{}` |
 | `spa_fallback_error_codes` | Origin error codes turned into a 200 carrying the SPA shell; 403 is dropped when `access_gate` is set | `[403, 404]` |
 | `not_found_page_path` | Object such as `/404.html` served with a 404 for a missing key; drops 404 from the SPA fallback and grants CloudFront `s3:ListBucket` | `null` |
+| `missing_objects_return_404` | Grant CloudFront `s3:ListBucket` so a missing key is a 404 rather than a 403; see Gotchas | `false` |
 | `error_caching_min_ttl` | Seconds the fallback response, and the `not_found_page_path` response, is cached | `0` |
 | `viewer_request_function_arn` | Existing CloudFront Function for the default behavior | `null` |
 | `viewer_request_function` | Build the viewer-request function here from a `canonical_host`; see Gotchas | `null` |
@@ -282,6 +283,12 @@ module's sends `DENY`, no `X-XSS-Protection` and the CSP.
   with `access_gate`. The `s3:ListBucket` statement is the one `access_gate` already adds, so with
   both set the policy carries it once; with a gate and this input nothing falls back to the shell.
   Null, the default, plans no change.
+- **`missing_objects_return_404` changes the status S3 answers, not the fallback.** It adds the
+  same `s3:ListBucket` statement `access_gate` and `not_found_page_path` add, scoped by
+  `AWS:SourceArn` to this distribution, so a missing key reaches CloudFront as a 404 instead of a
+  403. A 404 still listed in `spa_fallback_error_codes` becomes the shell with a 200, so a
+  distribution that serves documents, such as a status page's `pages/<id>/status.json`, also sets
+  `spa_fallback_error_codes = []` to let the 404 through. False, the default, plans no change.
 - **`public_paths` takes named S3 paths out from behind the gate.** Each pattern becomes an ordered
   behavior ahead of the gate's own, on the S3 origin with the default behavior's cache settings,
   no `trusted_key_groups` and no viewer-request function. A viewer-request exemption cannot do
