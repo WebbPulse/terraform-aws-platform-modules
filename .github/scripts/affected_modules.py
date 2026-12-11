@@ -12,17 +12,19 @@ module still runs every suite that embeds it.
 The resulting module set drives three matrices: the directories to validate
 (each affected module plus its own examples and every example sourcing an
 affected module, minus the ones needing a caller supplied provider alias), the
-modules to test, and whether the node and python suites have to run. A base that cannot be resolved is reported as unknown, which yields every
-module.
+modules to test, and whether the node and python suites have to run. A base that
+cannot be resolved is reported as unknown, which yields every module.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 VALIDATE_SKIP = ("modules/acm-certificate", "modules/ses-mail-domain", "modules/staging-dns")
 """Directories that cannot validate standalone; they need a caller supplied alias."""
@@ -30,7 +32,7 @@ VALIDATE_SKIP = ("modules/acm-certificate", "modules/ses-mail-domain", "modules/
 FULL_PATHS = (
     ".github/workflows/terraform-ci.yml",
     ".github/scripts/affected_modules.py",
-    ".github/scripts/test_affected_modules.py",
+    ".github/scripts/tests/test_affected_modules.py",
     ".github/scripts/local_module_override.py",
 )
 """Files whose change can alter how every module is built, tested or validated."""
@@ -44,98 +46,135 @@ PYTHON_MODULE = "ses-forwarder"
 RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.{1,2}/[^"]*)"\s*$')
 """A module block pointing at a local directory rather than the registry."""
 
+MIN_FILE_PARTS = 3
+"""Path segments in `<top>/<name>/<file>`, the shortest path inside a module or example."""
 
-class Unknown(Exception):
+Attribution = dict[str, tuple[str, set[str]]]
+"""Each changed path mapped to its attribution label and the modules it reaches."""
+
+
+class UnknownDiffError(Exception):
     """The diff could not be computed, so every module has to be assumed affected."""
 
 
-def _run(args, cwd):
-    """Run a git command, returning stdout, or raise `Unknown` if it fails."""
+class Selection(NamedTuple):
+    """The directories and suites CI runs for an affected set."""
+
+    validate: list[str]
+    """Directories to `terraform validate`."""
+    tests: list[str]
+    """Module directories to `terraform test`."""
+    node: bool
+    """Whether the node suite runs."""
+    python: bool
+    """Whether the python suite runs."""
+
+
+class Resolution(NamedTuple):
+    """The affected modules for a diff and why."""
+
+    affected: set[str]
+    """Affected module names, dependents included."""
+    all_flag: bool
+    """Whether every module is affected."""
+    attribution: Attribution
+    """Each changed path mapped to the modules it directly affects."""
+    reason: str
+    """A one-line verdict for the log and the step summary."""
+
+
+def _run(args: list[str], cwd: Path) -> str:
+    """Run a git command and return its stdout.
+
+    Args:
+        args: The command and its arguments.
+        cwd: The directory to run it in.
+
+    Returns:
+        The command's standard output.
+
+    Raises:
+        UnknownDiffError: The command could not start or exited non-zero.
+    """
+    command = " ".join(args)
     try:
-        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
+        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)  # noqa: S603
     except OSError as error:
-        raise Unknown(f"could not run {' '.join(args)}: {error}") from error
+        message = f"could not run {command}: {error}"
+        raise UnknownDiffError(message) from error
     if done.returncode != 0:
-        raise Unknown(f"{' '.join(args)} failed: {done.stderr.strip() or done.stdout.strip()}")
+        message = f"{command} failed: {done.stderr.strip() or done.stdout.strip()}"
+        raise UnknownDiffError(message)
     return done.stdout
 
 
-def _have(ref, repo_root):
+def _have(ref: str, repo_root: Path) -> bool:
     """Whether the ref resolves to an object already present locally."""
     try:
         _run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], repo_root)
-    except Unknown:
+    except UnknownDiffError:
         return False
     return True
 
 
-def changed_paths(base, head, repo_root):
+def changed_paths(base: str, head: str, repo_root: Path) -> list[str]:
     """Repo-relative paths changed between base and head, with a fetch if needed.
 
-    Raises `Unknown` when base is empty, is the all-zero sha a first push carries,
+    Raises `UnknownDiffError` when base is empty, is the all-zero sha a first push carries,
     cannot be resolved even after fetching, or is not an ancestor of head, since a
     diff against an unrelated commit would silently under-report.
     """
     if not base:
-        raise Unknown("base is empty, so the diff is unknown")
+        message = "base is empty, so the diff is unknown"
+        raise UnknownDiffError(message)
     if set(base) == {"0"}:
-        raise Unknown("base is the zero sha, so the diff is unknown")
+        message = "base is the zero sha, so the diff is unknown"
+        raise UnknownDiffError(message)
 
     if not _have(base, repo_root):
-        try:
+        with contextlib.suppress(UnknownDiffError):
             _run(["git", "fetch", "--no-tags", "--depth=1", "origin", base], repo_root)
-        except Unknown:
-            pass
     if not _have(base, repo_root):
-        raise Unknown(f"base {base} could not be resolved, even after a fetch")
+        message = f"base {base} could not be resolved, even after a fetch"
+        raise UnknownDiffError(message)
     if not _have(head, repo_root):
-        raise Unknown(f"head {head} could not be resolved")
+        message = f"head {head} could not be resolved"
+        raise UnknownDiffError(message)
 
     try:
         _run(["git", "merge-base", "--is-ancestor", base, head], repo_root)
-    except Unknown as error:
-        raise Unknown(f"base {base} is not an ancestor of {head}") from error
+    except UnknownDiffError as error:
+        message = f"base {base} is not an ancestor of {head}"
+        raise UnknownDiffError(message) from error
 
     output = _run(["git", "diff", "--name-only", base, head], repo_root)
     return [line for line in output.splitlines() if line.strip()]
 
 
-def discover_modules(repo_root):
+def discover_modules(repo_root: Path) -> list[str]:
     """Module names: immediate subdirectories of `modules/`."""
     modules_dir = repo_root / "modules"
     if not modules_dir.is_dir():
         return []
-    return sorted(
-        path.name
-        for path in modules_dir.iterdir()
-        if path.is_dir() and not path.name.startswith(".")
-    )
+    return sorted(path.name for path in modules_dir.iterdir() if path.is_dir() and not path.name.startswith("."))
 
 
-def discover_examples(repo_root):
+def discover_examples(repo_root: Path) -> list[str]:
     """Example names: immediate subdirectories of `examples/`."""
     examples_dir = repo_root / "examples"
     if not examples_dir.is_dir():
         return []
-    return sorted(
-        path.name
-        for path in examples_dir.iterdir()
-        if path.is_dir() and not path.name.startswith(".")
-    )
+    return sorted(path.name for path in examples_dir.iterdir() if path.is_dir() and not path.name.startswith("."))
 
 
-def example_owner(example, modules):
+def example_owner(example: str, modules: list[str]) -> str | None:
     """The module an example belongs to: the longest module name it is prefixed with.
 
     `lambda-function-image` belongs to `lambda-function`, never to a shorter name
     that happens to also be a prefix, so the longest match is the only safe read.
     """
-    best = None
-    for module in modules:
-        if example == module or example.startswith(module + "-"):
-            if best is None or len(module) > len(best):
-                best = module
-    return best
+    owners = [module for module in modules if example == module or example.startswith(module + "-")]
+    return max(owners, key=len, default=None)
 
 
 def relative_sources(path: Path, anchor: Path) -> list[Path]:
@@ -230,9 +269,7 @@ def build_dependents(repo_root: Path, modules: list[str]) -> dict[str, set[str]]
     return dependents
 
 
-def build_example_sources(
-    repo_root: Path, modules: list[str], examples: list[str]
-) -> dict[str, set[str]]:
+def build_example_sources(repo_root: Path, modules: list[str], examples: list[str]) -> dict[str, set[str]]:
     """Map each example to the modules it sources.
 
     Args:
@@ -245,19 +282,16 @@ def build_example_sources(
     """
     modules_dir = repo_root / "modules"
     examples_dir = repo_root / "examples"
-    return {
-        example: referenced_modules(examples_dir / example, modules_dir, modules)
-        for example in examples
-    }
+    return {example: referenced_modules(examples_dir / example, modules_dir, modules) for example in examples}
 
 
-def attribute(paths, modules, examples):
+def attribute(paths: list[str], modules: list[str], examples: list[str]) -> tuple[Attribution, bool]:
     """Map each changed path to the modules it directly affects, before dependents.
 
     Returns the per-path attribution and whether every module is forced.
     """
     all_modules = set(modules)
-    attribution = {}
+    attribution: Attribution = {}
     forced = False
 
     for path in paths:
@@ -269,7 +303,7 @@ def attribute(paths, modules, examples):
         parts = path.split("/")
 
         if parts[0] == "modules":
-            if len(parts) >= 3 and parts[1] in all_modules:
+            if len(parts) >= MIN_FILE_PARTS and parts[1] in all_modules:
                 attribution[path] = ("module", {parts[1]})
             else:
                 attribution[path] = ("modules-root", set(all_modules))
@@ -277,7 +311,7 @@ def attribute(paths, modules, examples):
             continue
 
         if parts[0] == "examples":
-            if len(parts) >= 3 and parts[1] in examples:
+            if len(parts) >= MIN_FILE_PARTS and parts[1] in examples:
                 owner = example_owner(parts[1], modules)
                 if owner is None:
                     attribution[path] = ("example-unowned", set(all_modules))
@@ -301,7 +335,7 @@ def select_directories(
     examples: list[str],
     repo_root: Path,
     example_sources: dict[str, set[str]],
-) -> tuple[list[str], list[str], bool, bool]:
+) -> Selection:
     """Pick the directories and suites CI runs for an affected set.
 
     A module is validated and tested when it is affected; an example is validated
@@ -318,7 +352,7 @@ def select_directories(
 
     Returns:
         The validate directories, the test directories, the node flag and the
-        python flag.
+        python flag, which also unpacks as a tuple in that order.
     """
     validate = []
     for module in modules:
@@ -341,42 +375,48 @@ def select_directories(
         if module in affected and (repo_root / "modules" / module / "tests").is_dir()
     ]
 
-    node = NODE_MODULE in affected
-    python = PYTHON_MODULE in affected
-    return validate, tests, node, python
+    return Selection(
+        validate=validate,
+        tests=tests,
+        node=NODE_MODULE in affected,
+        python=PYTHON_MODULE in affected,
+    )
 
 
-def untested_modules(repo_root, modules):
+def untested_modules(repo_root: Path, modules: list[str]) -> list[str]:
     """Modules shipping no `tests` directory, which the workflow treats as an error."""
-    return [
-        module
-        for module in modules
-        if not (repo_root / "modules" / module / "tests").is_dir()
-    ]
+    return [module for module in modules if not (repo_root / "modules" / module / "tests").is_dir()]
 
 
-def render_summary(attribution, reason, affected, all_flag, validate, tests, node, python):
-    """The `$GITHUB_STEP_SUMMARY` markdown: the verdict, then path to modules."""
-    lines = ["## Affected modules", "", reason, ""]
+def render_summary(resolution: Resolution, affected: list[str], selection: Selection) -> str:
+    """Render the `$GITHUB_STEP_SUMMARY` markdown: the verdict, then path to modules.
+
+    Args:
+        resolution: The affected set, its attribution and the verdict.
+        affected: The affected module names, in module order.
+        selection: The directories and suites CI runs.
+
+    Returns:
+        The summary markdown.
+    """
+    lines = ["## Affected modules", "", resolution.reason, ""]
     lines.append("| Field | Value |")
     lines.append("| --- | --- |")
     lines.append(f"| modules | `{json.dumps(affected)}` |")
-    lines.append(f"| all | `{str(all_flag).lower()}` |")
-    lines.append(f"| validate | {len(validate)} directories |")
-    lines.append(f"| test | {len(tests)} modules |")
-    lines.append(f"| node | `{str(node).lower()}` |")
-    lines.append(f"| python | `{str(python).lower()}` |")
+    lines.append(f"| all | `{str(resolution.all_flag).lower()}` |")
+    lines.append(f"| validate | {len(selection.validate)} directories |")
+    lines.append(f"| test | {len(selection.tests)} modules |")
+    lines.append(f"| node | `{str(selection.node).lower()}` |")
+    lines.append(f"| python | `{str(selection.python).lower()}` |")
     lines.append("")
 
+    attribution = resolution.attribution
     if attribution:
         lines.append("| Changed path | Modules |")
         lines.append("| --- | --- |")
         for path in sorted(attribution):
             label, owners = attribution[path]
-            if owners:
-                rendered = ", ".join(f"`{name}`" for name in sorted(owners))
-            else:
-                rendered = "_none_"
+            rendered = ", ".join(f"`{name}`" for name in sorted(owners)) if owners else "_none_"
             lines.append(f"| `{path}` | {rendered} <sub>{label}</sub> |")
     else:
         lines.append("No changed paths were attributed.")
@@ -384,22 +424,103 @@ def render_summary(attribution, reason, affected, all_flag, validate, tests, nod
     return "\n".join(lines)
 
 
-def write_outputs(values, summary):
-    """Write the job outputs and append the step summary, when running under Actions."""
+def write_outputs(values: dict[str, str], summary: str) -> None:
+    """Write the job outputs and append the step summary, when running under Actions.
+
+    Args:
+        values: The job outputs, written as `key=value` lines.
+        summary: The step summary markdown.
+    """
     output_path = os.environ.get("GITHUB_OUTPUT")
     if output_path:
-        with open(output_path, "a", encoding="utf-8") as handle:
-            for key, value in values.items():
-                handle.write(f"{key}={value}\n")
+        with Path(output_path).open("a", encoding="utf-8") as handle:
+            handle.writelines(f"{key}={value}\n" for key, value in values.items())
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as handle:
+        with Path(summary_path).open("a", encoding="utf-8") as handle:
             handle.write(summary + "\n")
 
 
-def main(argv=None):
-    """Resolve the affected modules and emit the resolve job's outputs."""
+def describe(paths: list[str], modules: list[str], affected: set[str], *, all_flag: bool) -> str:
+    """Write the one-line verdict for a diff that resolved.
+
+    Args:
+        paths: The changed paths.
+        modules: The known module names.
+        affected: The affected module names, dependents included.
+        all_flag: Whether every module is affected.
+
+    Returns:
+        The verdict.
+    """
+    if not paths:
+        return "No files changed, so no module is affected."
+    if all_flag:
+        return f"All {len(modules)} modules are affected by {len(paths)} changed file(s)."
+    if affected:
+        return (
+            f"{len(affected)} of {len(modules)} modules affected by "
+            f"{len(paths)} changed file(s): {', '.join(sorted(affected))}."
+        )
+    return f"No module is affected by the {len(paths)} changed file(s)."
+
+
+def resolve(diff: tuple[str, str], repo_root: Path, modules: list[str], examples: list[str]) -> Resolution:
+    """Work out the affected modules for a diff, dependents included.
+
+    Args:
+        diff: The base and head refs.
+        repo_root: The repository root.
+        modules: The known module names.
+        examples: The known example names.
+
+    Returns:
+        The affected set, whether it is every module, the per-path attribution and
+        the verdict. A diff that cannot be computed affects every module.
+    """
+    base, head = diff
+    try:
+        paths = changed_paths(base, head, repo_root)
+    except UnknownDiffError as error:
+        return Resolution(
+            affected=set(modules),
+            all_flag=True,
+            attribution={},
+            reason=f"All {len(modules)} modules: {error}.",
+        )
+    if not modules:
+        return Resolution(
+            affected=set(),
+            all_flag=False,
+            attribution={},
+            reason="No modules found under modules/.",
+        )
+
+    attribution, forced = attribute(paths, modules, examples)
+    direct: set[str] = set()
+    for _label, owners in attribution.values():
+        direct |= owners
+
+    dependents = build_dependents(repo_root, modules)
+    affected = set(direct)
+    for module in direct:
+        affected |= dependents.get(module, set())
+
+    all_flag = forced or (bool(modules) and affected == set(modules))
+    reason = describe(paths, modules, affected, all_flag=all_flag)
+    return Resolution(affected=affected, all_flag=all_flag, attribution=attribution, reason=reason)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Resolve the affected modules and emit the resolve job's outputs.
+
+    Args:
+        argv: The command line arguments; `sys.argv` when omitted.
+
+    Returns:
+        The exit code: 1 when a module ships no tests, otherwise 0.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
@@ -412,80 +533,33 @@ def main(argv=None):
 
     missing = untested_modules(repo_root, modules)
     for module in missing:
-        print(
-            f"::error::modules/{module} has no tests directory; "
-            "every module must ship a .tftest.hcl suite"
-        )
+        print(f"::error::modules/{module} has no tests directory; every module must ship a .tftest.hcl suite")
     if missing:
         return 1
 
-    unknown_reason = ""
-    try:
-        paths = changed_paths(args.base, args.head, repo_root)
-    except Unknown as error:
-        unknown_reason = str(error)
-        paths = []
-
-    if unknown_reason:
-        affected_set = set(modules)
-        all_flag = True
-        attribution = {}
-        reason = f"All {len(modules)} modules: {unknown_reason}."
-    elif not modules:
-        affected_set = set()
-        all_flag = False
-        attribution = {}
-        reason = "No modules found under modules/."
-    else:
-        attribution, forced = attribute(paths, modules, examples)
-        direct = set()
-        for _label, owners in attribution.values():
-            direct |= owners
-
-        dependents = build_dependents(repo_root, modules)
-        affected_set = set(direct)
-        for module in direct:
-            affected_set |= dependents.get(module, set())
-
-        all_flag = forced or (bool(modules) and affected_set == set(modules))
-
-        if not paths:
-            reason = "No files changed, so no module is affected."
-        elif all_flag:
-            reason = f"All {len(modules)} modules are affected by {len(paths)} changed file(s)."
-        elif affected_set:
-            reason = (
-                f"{len(affected_set)} of {len(modules)} modules affected by "
-                f"{len(paths)} changed file(s): {', '.join(sorted(affected_set))}."
-            )
-        else:
-            reason = f"No module is affected by the {len(paths)} changed file(s)."
-
-    affected = [module for module in modules if module in affected_set]
+    resolution = resolve((args.base, args.head), repo_root, modules, examples)
+    affected = [module for module in modules if module in resolution.affected]
     example_sources = build_example_sources(repo_root, modules, examples)
-    validate, tests, node, python = select_directories(
-        affected_set, modules, examples, repo_root, example_sources
-    )
+    selection = select_directories(resolution.affected, modules, examples, repo_root, example_sources)
 
     values = {
         "modules": json.dumps(affected),
-        "all": str(bool(all_flag)).lower(),
+        "all": str(bool(resolution.all_flag)).lower(),
         "any": str(bool(affected)).lower(),
-        "validate": json.dumps(validate),
-        "test": json.dumps(tests),
-        "node": str(bool(node)).lower(),
-        "python": str(bool(python)).lower(),
-        "reason": reason,
+        "validate": json.dumps(selection.validate),
+        "test": json.dumps(selection.tests),
+        "node": str(bool(selection.node)).lower(),
+        "python": str(bool(selection.python)).lower(),
+        "reason": resolution.reason,
     }
 
-    summary = render_summary(attribution, reason, affected, all_flag, validate, tests, node, python)
-    write_outputs(values, summary)
+    write_outputs(values, render_summary(resolution, affected, selection))
 
-    print(reason)
+    print(resolution.reason)
     print(f"modules={values['modules']}")
     print(f"all={values['all']} any={values['any']} node={values['node']} python={values['python']}")
-    print(f"validate: {len(validate)} directories")
-    print(f"test: {len(tests)} modules")
+    print(f"validate: {len(selection.validate)} directories")
+    print(f"test: {len(selection.tests)} modules")
     return 0
 
 

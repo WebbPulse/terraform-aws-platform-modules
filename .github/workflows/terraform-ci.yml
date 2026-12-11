@@ -77,8 +77,14 @@ jobs:
           version: "0.12.10"
           python-version: "3.13"
 
+      - name: ruff check .github/scripts
+        run: uvx ruff@0.17.6 check --output-format github .github/scripts
+
+      - name: ruff format --check .github/scripts
+        run: uvx ruff@0.17.6 format --check --diff .github/scripts
+
       - name: pytest .github/scripts
-        run: uvx pytest@9.2.0 -q .github/scripts/test_affected_modules.py
+        run: uvx pytest@9.2.0 -q .github/scripts/tests/test_affected_modules.py
 
       - name: pytest module Lambda sources
         run: uvx pytest@9.2.0 -q -p no:cacheprovider modules/lambda-api/lambda
