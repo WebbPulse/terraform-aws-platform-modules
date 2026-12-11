@@ -39,7 +39,7 @@ locals {
     join(" ", concat(["connect-src", "'self'"], local.csp_sources.connect_src)),
     join(" ", concat(["img-src", "'self'", "data:"], local.csp_sources.img_src)),
     join(" ", concat(["script-src", "'self'"], local.csp_sources.script_src)),
-    join(" ", concat(["style-src", "'self'", "'unsafe-inline'"], local.csp_sources.style_src)),
+    join(" ", concat(["style-src", "'self'"], local.csp_sources.style_src_unsafe_inline ? ["'unsafe-inline'"] : [], local.csp_sources.style_src)),
     join(" ", concat(["font-src", "'self'", "data:"], local.csp_sources.font_src)),
     length(local.csp_sources.frame_src) > 0 ? join(" ", concat(["frame-src", "'self'"], local.csp_sources.frame_src)) : null,
     length(local.csp_sources.media_src) > 0 ? join(" ", concat(["media-src", "'self'"], local.csp_sources.media_src)) : null,
@@ -50,6 +50,47 @@ locals {
     "frame-ancestors 'none'",
     local.csp_sources.report_uri != null ? "report-uri ${local.csp_sources.report_uri}" : null,
   ]))
+
+  permissions_policy_denied_features = [
+    "accelerometer",
+    "bluetooth",
+    "camera",
+    "display-capture",
+    "geolocation",
+    "gyroscope",
+    "hid",
+    "idle-detection",
+    "magnetometer",
+    "microphone",
+    "midi",
+    "payment",
+    "serial",
+    "usb",
+    "xr-spatial-tracking",
+  ]
+
+  permissions_policy_features = merge(
+    { for feature in local.permissions_policy_denied_features : feature => [] },
+    var.security_headers.permissions_policy.features,
+  )
+
+  permissions_policy = join(", ", [
+    for feature in sort(keys(local.permissions_policy_features)) :
+    "${feature}=(${join(" ", [
+      for token in local.permissions_policy_features[feature] :
+      contains(["self", "*", "src"], token) ? token : "\"${token}\""
+    ])})"
+  ])
+
+  security_custom_headers = [
+    for item in [
+      { header = "Content-Security-Policy-Report-Only", value = local.content_security_policy, send = local.csp_mode == "report_only" },
+      { header = "Permissions-Policy", value = local.permissions_policy, send = var.security_headers.permissions_policy.enabled },
+      { header = "Cross-Origin-Opener-Policy", value = var.security_headers.cross_origin_opener_policy, send = var.security_headers.cross_origin_opener_policy != "off" },
+      { header = "Cross-Origin-Resource-Policy", value = var.security_headers.cross_origin_resource_policy, send = var.security_headers.cross_origin_resource_policy != "off" },
+      { header = "Cross-Origin-Embedder-Policy", value = var.security_headers.cross_origin_embedder_policy, send = var.security_headers.cross_origin_embedder_policy != "off" },
+    ] : { header = item.header, value = item.value } if item.send
+  ]
 
   viewer_request_function_arn = (
     local.gate_enabled ? var.access_gate.viewer_request_function_arn :

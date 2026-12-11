@@ -68,12 +68,12 @@ run "the_default_builds_a_security_headers_policy_with_csp_report_only" {
   }
 
   assert {
-    condition     = one(aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items).header == "Content-Security-Policy-Report-Only"
+    condition     = contains([for item in aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items : item.header], "Content-Security-Policy-Report-Only")
     error_message = "In report_only mode the policy must travel as Content-Security-Policy-Report-Only, so violations are logged without blocking anything."
   }
 
   assert {
-    condition     = one(aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items).value == "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    condition     = one([for item in aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items : item.value if item.header == "Content-Security-Policy-Report-Only"]) == "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     error_message = "The baseline CSP must be exactly the documented SPA baseline, with no frame-src, media-src or worker-src directive when their lists are empty."
   }
 
@@ -99,7 +99,7 @@ run "enforce_mode_sends_the_csp_with_the_extra_sources" {
   }
 
   assert {
-    condition     = length(aws_cloudfront_response_headers_policy.security[0].custom_headers_config) == 0
+    condition     = !contains([for item in aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items : item.header], "Content-Security-Policy-Report-Only")
     error_message = "In enforce mode no report-only header may be sent alongside the enforcing one."
   }
 
@@ -119,7 +119,7 @@ run "csp_off_keeps_the_other_headers" {
   }
 
   assert {
-    condition     = length(aws_cloudfront_response_headers_policy.security[0].security_headers_config[0].content_security_policy) == 0 && length(aws_cloudfront_response_headers_policy.security[0].custom_headers_config) == 0
+    condition     = length(aws_cloudfront_response_headers_policy.security[0].security_headers_config[0].content_security_policy) == 0 && !contains([for item in aws_cloudfront_response_headers_policy.security[0].custom_headers_config[0].items : item.header], "Content-Security-Policy-Report-Only")
     error_message = "mode off must send no CSP header of either kind."
   }
 
