@@ -316,6 +316,46 @@ jobs:
     name: Lint workflows
     uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
 
+  terraform-lint:
+    name: Terraform lint
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/terraform-lint.yml@v3
+    with:
+      working-directories: examples/*
+      module-directories: >-
+        modules/api-alarms
+        modules/app-baseline
+        modules/app-secrets
+        modules/codeartifact
+        modules/dynamodb-access-policy
+        modules/dynamodb-tables
+        modules/ecr-repository
+        modules/ecs-fargate
+        modules/github-actions-role
+        modules/http-api
+        modules/identity
+        modules/lambda-api
+        modules/lambda-artifacts-bucket
+        modules/lambda-event-source
+        modules/lambda-function
+        modules/lambda-placeholder-package
+        modules/operator-config
+        modules/s3-bucket
+        modules/ses-forwarder
+        modules/ses-identity
+        modules/spa-frontend
+        modules/sqs-queue
+        modules/staging-access-gate
+        modules/status-page
+        modules/step-functions
+        modules/stripe-billing
+        modules/tenant-foundation
+        modules/transaction-search
+        modules/vpc-public
+      terraform-version: "1.13.1"
+      registry-modules: checkout
+
   dependency-pins:
     name: Dependency pins
     uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
@@ -332,7 +372,7 @@ jobs:
     name: all-checks-passed
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [fmt, resolve, resolver-tests, validate, test, node-tests, identity-authorizer-tests, python-tests, workflow-lint, dependency-pins, standards]
+    needs: [fmt, resolve, resolver-tests, validate, test, node-tests, identity-authorizer-tests, python-tests, workflow-lint, terraform-lint, dependency-pins, standards]
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was deliberately skipped
@@ -345,7 +385,7 @@ jobs:
             echo "::error::at least one upstream job did not succeed"
             exit 1
           fi
-          for required in fmt resolve resolver-tests identity-authorizer-tests workflow-lint dependency-pins standards; do
+          for required in fmt resolve resolver-tests identity-authorizer-tests workflow-lint terraform-lint dependency-pins standards; do
             result="$(echo "$RESULTS" | jq -r --arg job "$required" '.[$job].result')"
             if [ "$result" != "success" ]; then
               echo "::error::$required did not succeed: $result"

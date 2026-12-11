@@ -1,3 +1,7 @@
+terraform {
+  required_version = ">= 1.10"
+}
+
 module "access" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/dynamodb-access-policy"
   version = "2.67.0"

@@ -7,6 +7,29 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.77.0
+
+Targets 2.77.0.
+
+### Every module and example passes the org `terraform-lint` gate
+
+**No plan change** (PLAT-329). Terraform CI now calls the shared `terraform-lint` workflow, which
+runs fmt, tflint with the org preset, and validate over every example and module, and
+`all-checks-passed` requires it. The fixes it needed are all plan neutral:
+
+- `ecr-repository`, `lambda-artifacts-bucket` and `vpc-public`: the four cross-input assertions
+  that lived in `local.validate_*` are now `validation` blocks on `repository_policy_json`,
+  `create_placeholder_object`, `availability_zones` and `subnet_cidr_blocks`. The same inputs fail
+  with the same messages, now reported against the input that is wrong.
+- Every module that lacked a `main.tf` has its primary file renamed to `main.tf`, which
+  `terraform_standard_module_structure` requires. Addresses are file independent, so nothing moves.
+- `identity` drops an unused `local.tags`, and `lambda-function` resolves `local.code` to an object
+  of nulls instead of null when `code` is unset and the placeholder is off, a state its validation
+  already refuses, so tflint can evaluate the function's code attributes.
+- The examples gain `required_version` and an `aws` constraint where they had none, drop provider
+  requirements they never use directly, and `status-page` and its example lock `hashicorp/archive`,
+  which `lambda-function` needs.
+
 ## 2.76.0
 
 Targets 2.76.0.
@@ -44,28 +67,8 @@ the same strings; one that had no `E2EReadAccessLog` gains it.
 
 ## 2.74.0
 
-Targets 2.74.0.
-
-### `lambda-api`: opt-in weighted canaries that roll back on alarm
-
-**No plan change** at the default (PLAT-263). `canary_enabled = true`, under `code_delivery = "ci"`
-only, creates a CodeDeploy Lambda application and deployment group for the API alias, a deployment
-config from `canary_steps` (10% for 5 minutes by default, or `linear`), a `<name>-canary` service
-role, and two CloudWatch alarms on the alias: error rate over
-`canary_alarm_thresholds.error_rate_percent` (5%) and p99 duration over `p99_duration_ms` (10 s).
-`canary_alarm_names` adds alarms of the root's own, such as the HTTP API's 5xx alarm, which a Web
-Adapter app needs because its 5xx responses are not Lambda errors. CodeDeploy rolls the alias back
-as soon as any of them fires; nothing waits on a timer to decide. CodeDeploy is free for Lambda, so
-an opted-in API costs its three alarmed metrics, about $0.30 a month.
-
-With canaries on, `deploy_policy_json` gains a `RunCanaryDeployments` statement on the canary's
-application, group and config, and the new `canary` output names them for the deploy job. The
-shared `lambda-api-deploy` workflow still moves the alias with `update-alias` until it learns to
-start a CodeDeploy deployment from that output, so turn canaries on only once it has.
-
-The `ci` alias now also ignores `routing_config`, the weights CodeDeploy sets while a deployment
-runs, so a plan in the middle of a shift does not try to undo it. That ignores an attribute every
-existing alias leaves unset, and plans no change.
+`lambda-api`: opt-in weighted canaries through CodeDeploy that roll the alias back on alarm, and the
+`ci` alias ignores `routing_config` (PLAT-263). No plan change at the default.
 
 ## 2.73.0
 

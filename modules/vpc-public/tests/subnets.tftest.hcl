@@ -117,3 +117,25 @@ run "a_repeated_availability_zone_is_rejected" {
 
   expect_failures = [var.availability_zones]
 }
+
+run "fewer_availability_zones_than_subnets_is_rejected" {
+  command = plan
+
+  variables {
+    subnet_count       = 3
+    availability_zones = ["us-west-2a", "us-west-2b"]
+  }
+
+  expect_failures = [var.availability_zones]
+}
+
+run "fewer_subnet_cidr_blocks_than_subnets_is_rejected" {
+  command = plan
+
+  variables {
+    subnet_count       = 3
+    subnet_cidr_blocks = ["172.31.10.0/24", "172.31.20.0/24"]
+  }
+
+  expect_failures = [var.subnet_cidr_blocks]
+}

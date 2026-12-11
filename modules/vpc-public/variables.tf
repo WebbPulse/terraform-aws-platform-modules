@@ -44,6 +44,11 @@ variable "availability_zones" {
     condition     = var.availability_zones == null || length(distinct(var.availability_zones)) == length(var.availability_zones)
     error_message = "availability_zones must not repeat a zone."
   }
+
+  validation {
+    condition     = var.availability_zones == null ? true : length(var.availability_zones) >= var.subnet_count
+    error_message = "availability_zones must hold at least subnet_count entries."
+  }
 }
 
 variable "subnet_newbits" {
@@ -65,6 +70,11 @@ variable "subnet_cidr_blocks" {
   validation {
     condition     = var.subnet_cidr_blocks == null || alltrue([for c in var.subnet_cidr_blocks : can(cidrhost(c, 0))])
     error_message = "every entry in subnet_cidr_blocks must be a valid IPv4 CIDR block."
+  }
+
+  validation {
+    condition     = var.subnet_cidr_blocks == null ? true : length(var.subnet_cidr_blocks) >= var.subnet_count
+    error_message = "subnet_cidr_blocks must hold at least subnet_count entries."
   }
 }
 
