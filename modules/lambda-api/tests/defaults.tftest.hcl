@@ -60,7 +60,7 @@ run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_placeholder" {
   }
 
   assert {
-    condition     = aws_lambda_function.ci_managed["api"].s3_bucket == null && aws_lambda_function.ci_managed["api"].filename == data.archive_file.placeholder[0].output_path
+    condition     = aws_lambda_function.ci_managed["api"].s3_bucket == null && aws_lambda_function.ci_managed["api"].filename == module.placeholder[0].output_path
     error_message = "ci delivery must create the function from the module's placeholder zip by default, reading nothing from S3."
   }
 

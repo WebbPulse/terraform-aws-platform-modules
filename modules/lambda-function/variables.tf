@@ -223,8 +223,11 @@ variable "code" {
     attributes named in ignore_code_changes are ignored afterwards, so a deployment pipeline that
     calls UpdateFunctionCode is not undone by the next plan. The archive_file or S3 object that
     produces the seed stays with the application, because one builds it from a directory in the
-    repository and the other from inline content.
+    repository and the other from inline content. Required unless bootstrap_package is placeholder,
+    which takes no code.
   EOT
+
+  default = null
 
   type = object({
     filename          = optional(string)
@@ -236,7 +239,12 @@ variable "code" {
   })
 
   validation {
-    condition = length(compact([
+    condition     = (var.code == null) == (var.bootstrap_package == "placeholder")
+    error_message = "Set code unless bootstrap_package is placeholder, and leave it null when it is: the placeholder is the seed package."
+  }
+
+  validation {
+    condition = var.code == null ? true : length(compact([
       var.code.filename,
       var.code.s3_bucket,
       var.code.image_uri,
@@ -245,13 +253,42 @@ variable "code" {
   }
 
   validation {
-    condition     = (var.code.s3_bucket == null) == (var.code.s3_key == null)
+    condition     = var.code == null ? true : (var.code.s3_bucket == null) == (var.code.s3_key == null)
     error_message = "code.s3_bucket and code.s3_key must be set together."
   }
 
   validation {
-    condition     = (var.package_type == "Image") == (var.code.image_uri != null)
+    condition     = var.code == null ? true : (var.package_type == "Image") == (var.code.image_uri != null)
     error_message = "code.image_uri and package_type = \"Image\" go together: an Image function needs an image_uri, and a Zip function must not carry one."
+  }
+}
+
+variable "bootstrap_package" {
+  description = <<-EOT
+    What the function is created from before its first deploy.
+      code         the default. The package named by code, exactly as before this input existed.
+      placeholder  a small zip the module builds on the runner from the same package lambda-api
+                   uses, sent with the CreateFunction call itself, so the first apply needs no
+                   object in S3 and can land in the same PR as the function's zip CI. Leave code
+                   null. Behind the Lambda Web Adapter (handler run.sh) it passes the readiness
+                   probe and refuses every invocation: a 503 for an HTTP request, a dropped
+                   connection for an event on the pass-through path so its source retries it. Any
+                   other handler fails to initialise. Nothing it serves looks deployed. Zip only.
+    Either way the code attributes are ignored once the function exists, so the deploy job that
+    calls UpdateFunctionCode owns the code afterwards, and switching an existing function between
+    the two changes nothing.
+  EOT
+  type        = string
+  default     = "code"
+
+  validation {
+    condition     = contains(["code", "placeholder"], var.bootstrap_package)
+    error_message = "bootstrap_package must be code or placeholder."
+  }
+
+  validation {
+    condition     = var.bootstrap_package != "placeholder" || var.package_type == "Zip"
+    error_message = "bootstrap_package placeholder builds a zip, so it needs package_type = \"Zip\"; an Image function takes code.image_uri."
   }
 }
 

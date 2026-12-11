@@ -34,7 +34,8 @@ module "lambda_api" {
 | Name | Description | Default |
 | --- | --- | --- |
 | `function_name` | Function name as-is, not a prefix; changing it replaces the function | required |
-| `code` | Where the seed package comes from; see the shape below | required |
+| `code` | Where the seed package comes from; see the shape below. Leave null with `bootstrap_package = "placeholder"` | required unless the placeholder is used |
+| `bootstrap_package` | What the function is created from: `code`, or `placeholder`, a module-built zip needing nothing in S3; see below | `"code"` |
 | `role_name` | Execution role name, null for `<function_name>-role` | `null` |
 | `role_path` | IAM path of the execution role; changing it replaces the role | `"/"` |
 | `role_description` | Description on the execution role, null for none | `null` |
@@ -140,6 +141,39 @@ dynamodb_access = {
 `code` takes exactly one of three shapes: `{ filename, source_code_hash }` for a local zip,
 `{ s3_bucket, s3_key, s3_object_version, source_code_hash }` for an object in S3, or
 `{ image_uri }` for a container image, which also needs `package_type = "Image"`.
+
+### Starting from the placeholder package
+
+A worker whose code a CI deploy job ships with `UpdateFunctionCode` can't be created by that job,
+and the function has to exist before the job runs. `bootstrap_package = "placeholder"` breaks the
+cycle without seeding an S3 object: the module zips the same package `lambda-api` starts from
+(`modules/lambda-placeholder-package`) on the Terraform runner and sends it with `CreateFunction`.
+Leave `code` null; the first apply needs nothing in S3, so the module and the worker's zip CI can
+land in one PR.
+
+```hcl
+module "check_worker" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
+  version = "2.70.0"
+
+  function_name     = "watchlamp-staging-check-worker"
+  runtime           = "python3.13"
+  handler           = "run.sh"
+  layers            = [local.web_adapter_layer_arn]
+  bootstrap_package = "placeholder"
+
+  environment_variables = { AWS_LAMBDA_EXEC_WRAPPER = "/opt/bootstrap" }
+}
+```
+
+Behind the Lambda Web Adapter (`handler = "run.sh"`) the placeholder passes the readiness probe and
+refuses every invocation: an HTTP request gets a 503, and an event on the pass-through path has its
+connection dropped so its queue or stream retries it. Any other handler fails to initialise, which
+also fails each invocation. Nothing it serves looks deployed. It is Zip only.
+
+The default, `code`, creates the function from `code` exactly as before the input existed, so a
+consumer that passes `code` plans no change on upgrade. The code attributes are ignored once the
+function exists either way, so switching an existing function between the two changes nothing.
 
 ## Outputs
 

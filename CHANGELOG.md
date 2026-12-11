@@ -7,6 +7,29 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.70.0
+
+Targets 2.70.0.
+
+### `lambda-function`: start from the placeholder package, shared with `lambda-api`
+
+**No plan change** (PLAT-514). `lambda-function` gains a `bootstrap_package` input. The default,
+`code`, keeps today's behaviour, so every consumer that passes `code` plans no change. With
+`placeholder`, `code` is left null and the module sends the same placeholder zip `lambda-api` starts
+from with `CreateFunction`, so a worker's first apply needs no object in S3. Watchlamp and
+Standupless each hand-rolled an `archive_file` plus `aws_s3_object` seed for this and can drop it
+after bumping. The code attributes were already under `ignore_changes`, so the CI deploy job owns the
+code from then on.
+
+The package and its zip moved out of `lambda-api` into a new resource-free module,
+`modules/lambda-placeholder-package`, which both modules call. The zip is still built from disk with
+mode `0755`, because inline `archive_file` content loses `run.sh`'s execute bit. The zipped bytes are
+unchanged. For `lambda-api` only the data source's address and its local output path move, and
+`filename` and `source_code_hash` are ignored on existing functions, so it plans no change either.
+
+A root that pins its lock file read-only (`terraform init -lockfile=readonly`) and uses
+`lambda-function` without `lambda-api` gains `hashicorp/archive` in its lock on this bump, whichever
+value it sets.
 ## 2.69.0
 
 Targets 2.69.0.
@@ -58,17 +81,8 @@ pages have no form, so `form-action` is `'none'`.
 
 ## 2.67.0
 
-Targets 2.67.0.
-
-### `dynamodb-access-policy`: one DynamoDB grant builder for `lambda-function` and `lambda-api`
-
-**No plan change** (PLAT-308). `lambda-function` and `lambda-api` each rendered the same three-tier
-DynamoDB policy from their own copy of the action lists, so a change to one tier had to be made
-twice and could drift. The builder now lives in a new resource-free module,
-`modules/dynamodb-access-policy`, which takes `access = { read_write, read_only, streams }` and
-returns `json` and `enabled`. Both modules call it, and their inputs, outputs and the rendered
-documents are byte-for-byte unchanged; their existing `dynamodb_access` tests pass unmodified. A
-role outside these modules that needs the same grant can call it directly.
+`dynamodb-access-policy`: a new resource-free module builds the DynamoDB grant that `lambda-function`
+and `lambda-api` now share (PLAT-308). No plan change.
 
 ## 2.66.0
 

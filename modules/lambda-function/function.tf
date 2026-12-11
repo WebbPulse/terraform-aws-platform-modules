@@ -40,12 +40,12 @@ resource "aws_lambda_function" "this" {
 
   reserved_concurrent_executions = var.reserved_concurrent_executions
 
-  filename          = var.code.filename
-  s3_bucket         = var.code.s3_bucket
-  s3_key            = var.code.s3_key
-  s3_object_version = var.code.s3_object_version
-  image_uri         = var.code.image_uri
-  source_code_hash  = var.code.source_code_hash
+  filename          = local.code.filename
+  s3_bucket         = local.code.s3_bucket
+  s3_key            = local.code.s3_key
+  s3_object_version = local.code.s3_object_version
+  image_uri         = local.code.image_uri
+  source_code_hash  = local.code.source_code_hash
 
   dynamic "environment" {
     for_each = length(local.environment_variables) > 0 ? [1] : []

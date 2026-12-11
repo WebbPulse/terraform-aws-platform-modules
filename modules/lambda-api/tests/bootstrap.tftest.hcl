@@ -57,7 +57,7 @@ run "the_placeholder_needs_no_object_in_s3" {
   assert {
     condition = alltrue([
       for k in ["api", "events", "export"] :
-      aws_lambda_function.ci_managed[k].filename == data.archive_file.placeholder[0].output_path && aws_lambda_function.ci_managed[k].source_code_hash == data.archive_file.placeholder[0].output_base64sha256
+      aws_lambda_function.ci_managed[k].filename == module.placeholder[0].output_path && aws_lambda_function.ci_managed[k].source_code_hash == module.placeholder[0].output_base64sha256
     ])
     error_message = "Every function must upload the placeholder zip with CreateFunction, hashed by the archive."
   }
@@ -72,12 +72,12 @@ run "the_placeholder_package_is_the_executable_web_adapter_server" {
   command = plan
 
   assert {
-    condition     = endswith(data.archive_file.placeholder[0].source_dir, "/lambda/placeholder/package") && data.archive_file.placeholder[0].output_file_mode == "0755"
+    condition     = endswith(module.placeholder[0].source_dir, "/lambda/placeholder/package") && module.placeholder[0].output_file_mode == "0755"
     error_message = "The placeholder must be the module's on-disk package with run.sh executable; inline content sources lose the mode."
   }
 
   assert {
-    condition     = fileexists("${path.module}/lambda/placeholder/package/run.sh") && strcontains(file("${path.module}/lambda/placeholder/package/run.sh"), "lambda_api_placeholder.py")
+    condition     = fileexists("${path.module}/../lambda-placeholder-package/lambda/placeholder/package/run.sh") && strcontains(file("${path.module}/../lambda-placeholder-package/lambda/placeholder/package/run.sh"), "lambda_api_placeholder.py")
     error_message = "run.sh, the default handler, must exec the placeholder server."
   }
 }
@@ -103,7 +103,7 @@ run "artifact_bootstrap_reads_the_seeded_object" {
   }
 
   assert {
-    condition     = length(data.archive_file.placeholder) == 0
+    condition     = length(module.placeholder) == 0
     error_message = "No placeholder may be built when the artifact is the bootstrap."
   }
 }
@@ -121,7 +121,7 @@ run "terraform_delivery_always_reads_the_artifact" {
   }
 
   assert {
-    condition     = length(data.archive_file.placeholder) == 0
+    condition     = length(module.placeholder) == 0
     error_message = "terraform delivery must build no placeholder."
   }
 }
