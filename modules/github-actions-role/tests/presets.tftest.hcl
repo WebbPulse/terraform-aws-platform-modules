@@ -440,3 +440,118 @@ run "a_duplicate_zip_invoke_arn_is_rejected" {
 
   expect_failures = [var.lambda_zip_deploy]
 }
+
+run "an_image_deploy_prefix_wildcard_is_granted_as_given" {
+  command = plan
+
+  variables {
+    lambda_image_deploy = {
+      function_arns = [
+        "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+      ]
+    }
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.this["lambda_image_deploy"].policy).Statement :
+      s.Sid == "LambdaImageDeploy" && s.Resource == [
+        "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+      ]
+    ])
+    error_message = "A trailing-wildcard function prefix must be accepted next to an exact ARN and granted unchanged."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.this["lambda_image_deploy"].policy).Statement :
+      s.Sid == "LambdaSmokeInvoke" && contains(s.Resource, "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*")
+    ])
+    error_message = "With invoke_function_arns null the smoke invoke grant must reuse the prefix wildcard."
+  }
+}
+
+run "a_bare_image_deploy_function_wildcard_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_image_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:*"]
+    }
+  }
+
+  expect_failures = [var.lambda_image_deploy]
+}
+
+run "a_mid_name_image_deploy_wildcard_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_image_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:a*b"]
+    }
+  }
+
+  expect_failures = [var.lambda_image_deploy]
+}
+
+run "a_zip_deploy_prefix_wildcard_is_not_given_a_redundant_qualifier" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = [
+        "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+      ]
+      invoke_function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*"]
+    }
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement :
+      s.Sid == "LambdaZipDeploy" && s.Resource == [
+        "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api",
+        "arn:aws:lambda:us-west-2:123456789012:function:example-staging-api:*",
+      ]
+    ])
+    error_message = "A zip deploy prefix wildcard must be granted as is, since it already matches qualifiers, while exact ARNs keep their :* entry."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.this["lambda_zip_deploy"].policy).Statement :
+      s.Sid == "LambdaSmokeInvoke" && s.Resource == "arn:aws:lambda:us-west-2:123456789012:function:standupless-staging-*"
+    ])
+    error_message = "A zip invoke prefix wildcard must be granted as is, without a redundant :* entry."
+  }
+}
+
+run "a_bare_zip_deploy_function_wildcard_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:*"]
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}
+
+run "a_mid_name_zip_deploy_wildcard_is_rejected" {
+  command = plan
+
+  variables {
+    lambda_zip_deploy = {
+      function_arns        = ["arn:aws:lambda:us-west-2:123456789012:function:example-staging-api"]
+      invoke_function_arns = ["arn:aws:lambda:us-west-2:123456789012:function:a*b"]
+    }
+  }
+
+  expect_failures = [var.lambda_zip_deploy]
+}

@@ -139,14 +139,14 @@ locals {
         {
           sid       = "LambdaZipDeploy"
           actions   = tolist(local.lambda_zip_deploy_actions)
-          resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : [arn, "${arn}:*"]]))
+          resources = tolist(flatten([for arn in var.lambda_zip_deploy.function_arns : endswith(arn, "*") ? [arn] : [arn, "${arn}:*"]]))
         },
       ],
       length(local.lambda_zip_invoke_function_arns) == 0 ? [] : [
         {
           sid       = "LambdaSmokeInvoke"
           actions   = tolist(["lambda:InvokeFunction"])
-          resources = tolist(flatten([for arn in local.lambda_zip_invoke_function_arns : [arn, "${arn}:*"]]))
+          resources = tolist(flatten([for arn in local.lambda_zip_invoke_function_arns : endswith(arn, "*") ? [arn] : [arn, "${arn}:*"]]))
         },
       ],
     )
