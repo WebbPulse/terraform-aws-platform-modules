@@ -39,6 +39,29 @@ run "the_default_reads_a_kept_entry_back_as_before" {
   }
 }
 
+run "a_plan_never_reads_a_kept_entry_back_from_an_existing_secret" {
+  command = plan
+
+  override_resource {
+    target          = aws_secretsmanager_secret.this["app"]
+    override_during = plan
+    values = {
+      id  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:example-staging/app-AbCdEf"
+      arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:example-staging/app-AbCdEf"
+    }
+  }
+
+  assert {
+    condition     = local.json_generate_carry_keys == toset(["app"])
+    error_message = "A kept entry on an existing secret must still be carried forward, which the apply does by reading the current version."
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret_version.json_generate) == 1
+    error_message = "The blob must still be written by the json_generate resource."
+  }
+}
+
 run "carry_disabled_declares_no_read_and_still_writes_the_version" {
   command = plan
 

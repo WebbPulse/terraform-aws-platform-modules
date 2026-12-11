@@ -67,14 +67,15 @@ variable "secrets" {
                      picks a `format`: `password` for a random_password character string, or
                      `bytes32-base64` for 32 raw random bytes in standard base64. A generated entry is
                      minted fresh on every write of the blob, so set `keep = true` once its value is
-                     live and the module reads the current version back and writes the same value
-                     through again, leaving it alone while other keys change. That read fails if the
+                     live and the module reads the current version back during apply and writes the
+                     same value through again, leaving it alone while other keys change. A plan never
+                     reads the value, so it needs no GetSecretValue for it. That read fails if the
                      secret has no version yet, so a first apply in a fresh account passes
                      json_generate_carry_enabled = false rather than editing `keep`.
     - `json_preserve_unmanaged`: set on a `json` shape secret, with or without `json` and
                      `json_generate`, so the blob keeps keys an operator set out of band. Every write
-                     starts from the secret's current live keys, read through an ephemeral
-                     aws_secretsmanager_secret_version, and lays the `json` entries and then the
+                     starts from the secret's current live keys, read during apply through an
+                     ephemeral aws_secretsmanager_secret_version, and lays the `json` entries and then the
                      `json_generate` keys on top. `json` may be empty or omitted. A secret that does
                      not exist yet, or has no current version, is written from the declared keys
                      alone. Terraform never deletes an undeclared key; an operator unsets it.
@@ -238,10 +239,11 @@ variable "json_generate_carry_enabled" {
     this sees no plan change at all.
 
     Set it to a literal false on the first apply in a fresh account. A kept entry makes the module
-    read the secret's current version through an ephemeral aws_secretsmanager_secret_version, and
-    that read fails when the secret has no version yet: the same apply that creates the secret also
-    reads it, and the run stops with "reading AWS Secrets Manager Secret Versions Data Source
-    (<null>): couldn't find resource" after most of the estate has already been created. Whether a
+    read the secret's current version during apply through an ephemeral
+    aws_secretsmanager_secret_version, and that read fails when the secret has no version yet: the
+    same apply that creates the secret also reads it, and the run stops with "reading AWS Secrets
+    Manager Secret Versions Data Source (<null>): couldn't find resource" after most of the estate
+    has already been created. A plan never makes the read. Whether a
     version exists is not knowable at plan time, so it has to come in as a boolean the consumer
     already knows, typically the same switch that gates the function images, for example
     bootstrap_image_tag != "".

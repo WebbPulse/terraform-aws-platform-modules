@@ -217,14 +217,22 @@ Each entry in `secrets`:
   into it. Delete one the same way, by putting the blob without it. Terraform never removes a key it
   does not declare, and a declared `json` key wins over the live value of the same name on every write.
 - The live value must be a JSON object. A blob an operator broke into anything else fails the next
-  write at plan with a decode error rather than overwriting it.
+  apply with a decode error rather than overwriting it.
 - Preserving secrets need no fresh account switch. At plan the module lists the secret by name and
   its version ids, through `aws_secretsmanager_secrets` and `aws_secretsmanager_secret_versions`, and
-  reads the live blob only when an `AWSCURRENT` version exists. A first apply writes the declared keys
+  the apply reads the live blob only when an `AWSCURRENT` version exists. A first apply writes the declared keys
   alone, and kept `json_generate` entries follow the same check, overriding
   `json_generate_carry_enabled`. The run role needs `secretsmanager:ListSecrets` and
   `secretsmanager:ListSecretVersionIds` on top of what it already has. A `depends_on` on the module
   call defers those lookups to apply and the first write then misses existing keys, so leave it off.
+- A plan never reads a secret's value. The ephemeral `aws_secretsmanager_secret_version` behind
+  `json_preserve_unmanaged` and kept `json_generate` entries takes its `secret_id` only when
+  `terraform.applying` is true, and during a plan its `secret_id` is unknown, so Terraform skips
+  opening it and the write-only blob plans as unknown. A speculative plan therefore makes no
+  `GetSecretValue` call for that read, and a write-only version whose `version` is unchanged still
+  plans no change. Refreshing an existing `aws_secretsmanager_secret_version` is a different matter:
+  the aws provider reads every managed version back with `GetSecretValue`, so a plan that refreshes
+  state still needs it on secrets that have a managed version.
 - A secret that exists with no version at all, which a cancelled first apply leaves behind, lists
   its versions as null. The module treats that as no `AWSCURRENT` version and writes the declared
   keys, so the next apply recovers without a manual `put-secret-value`.

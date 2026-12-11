@@ -7,6 +7,32 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.80.0
+
+Targets 2.80.0.
+
+### `app-secrets`: a plan never reads a secret's value
+
+**No plan change** to any resource (PLAT-579). `json_preserve_unmanaged` and kept `json_generate`
+entries read the secret's current version through an ephemeral `aws_secretsmanager_secret_version`,
+and Terraform opened that ephemeral at plan time as well as at apply, so every plan made a
+`GetSecretValue` call. Speculative plans run on pull requests in public repositories under a plan
+role that must not read application secrets, and Flagvane's staging plans failed on
+`flagvane-staging/app`.
+
+The ephemeral now takes its `secret_id` only when `terraform.applying` is true. During a plan the
+`secret_id` is unknown, so Terraform skips opening the ephemeral and the write-only blob plans as
+unknown; the apply reads the live keys and writes exactly what it wrote before. `terraform.applying`
+cannot gate the instance count, because `for_each` and `count` reject ephemeral values, which is why
+the gate sits on the argument instead. An unchanged `version` still plans no change, because the
+provider moves a write-only version only on `secret_string_wo_version`. A broken live blob now fails
+at apply instead of at plan.
+
+The module's own plan calls are `ListSecrets` and `ListSecretVersionIds` for the preserve lookups.
+Refreshing state is separate: the aws provider reads every existing `aws_secretsmanager_secret` with
+`DescribeSecret` and every existing `aws_secretsmanager_secret_version` with `GetSecretValue`, so a
+plan that refreshes a managed version still needs `GetSecretValue` on that secret.
+
 ## 2.79.0
 
 Targets 2.79.0.
@@ -62,26 +88,7 @@ change. Plans now show one Lambda read per `ci` function, which needs `lambda:Ge
 
 ## 2.77.0
 
-Targets 2.77.0.
-
-### Every module and example passes the org `terraform-lint` gate
-
-**No plan change** (PLAT-329). Terraform CI now calls the shared `terraform-lint` workflow, which
-runs fmt, tflint with the org preset, and validate over every example and module, and
-`all-checks-passed` requires it. The fixes it needed are all plan neutral:
-
-- `ecr-repository`, `lambda-artifacts-bucket` and `vpc-public`: the four cross-input assertions
-  that lived in `local.validate_*` are now `validation` blocks on `repository_policy_json`,
-  `create_placeholder_object`, `availability_zones` and `subnet_cidr_blocks`. The same inputs fail
-  with the same messages, now reported against the input that is wrong.
-- Every module that lacked a `main.tf` has its primary file renamed to `main.tf`, which
-  `terraform_standard_module_structure` requires. Addresses are file independent, so nothing moves.
-- `identity` drops an unused `local.tags`, and `lambda-function` resolves `local.code` to an object
-  of nulls instead of null when `code` is unset and the placeholder is off, a state its validation
-  already refuses, so tflint can evaluate the function's code attributes.
-- The examples gain `required_version` and an `aws` constraint where they had none, drop provider
-  requirements they never use directly, and `status-page` and its example lock `hashicorp/archive`,
-  which `lambda-function` needs.
+Every module and example passes the org `terraform-lint` gate (PLAT-329). No plan change.
 
 ## 2.76.0
 
