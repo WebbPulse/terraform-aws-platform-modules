@@ -37,13 +37,27 @@ resource "aws_cloudfront_response_headers_policy" "security" {
   }
 
   dynamic "custom_headers_config" {
-    for_each = local.csp_mode == "report_only" ? [local.content_security_policy] : []
+    for_each = length(local.security_custom_headers) > 0 ? [local.security_custom_headers] : []
+
+    content {
+      dynamic "items" {
+        for_each = custom_headers_config.value
+
+        content {
+          header   = items.value.header
+          value    = items.value.value
+          override = true
+        }
+      }
+    }
+  }
+
+  dynamic "remove_headers_config" {
+    for_each = var.security_headers.remove_server_header ? ["Server"] : []
 
     content {
       items {
-        header   = "Content-Security-Policy-Report-Only"
-        value    = custom_headers_config.value
-        override = true
+        header = remove_headers_config.value
       }
     }
   }
@@ -52,6 +66,11 @@ resource "aws_cloudfront_response_headers_policy" "security" {
     precondition {
       condition     = local.csp_mode == "off" || length(local.content_security_policy) <= 1783
       error_message = "The rendered Content-Security-Policy is longer than the 1783 characters CloudFront accepts in a response headers policy; trim security_headers.content_security_policy sources, for example with a wildcard host."
+    }
+
+    precondition {
+      condition     = !var.security_headers.permissions_policy.enabled || length(local.permissions_policy) <= 1783
+      error_message = "The rendered Permissions-Policy is longer than the 1783 characters CloudFront accepts in a header value; shorten security_headers.permissions_policy.features."
     }
   }
 }

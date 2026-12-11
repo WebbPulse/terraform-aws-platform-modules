@@ -7,6 +7,40 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.71.0
+
+Targets 2.71.0.
+
+### `spa-frontend`: Permissions-Policy, COOP, CORP and no Server header by default
+
+**Plan change**: an in-place update of the module's `aws_cloudfront_response_headers_policy` for
+every consumer that leaves `response_headers_policy_id` null, and nothing else (SEC-51). The first
+ZAP baseline of the Site's staging distribution (SEC-12) traced every Low finding to this policy.
+It now also sends:
+
+- `Permissions-Policy` denying `accelerometer`, `bluetooth`, `camera`, `display-capture`,
+  `geolocation`, `gyroscope`, `hid`, `idle-detection`, `magnetometer`, `microphone`, `midi`,
+  `payment`, `serial`, `usb` and `xr-spatial-tracking` to every origin (ZAP 10063).
+  `security_headers.permissions_policy.features` maps a feature to its allowlist (`self`, `*`,
+  `src` or an https origin) and wins over the default; `enabled = false` drops the header. Features
+  the products use today, such as `fullscreen`, `autoplay`, `clipboard-write` and
+  `publickey-credentials-get`, are left alone.
+- `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin` (ZAP
+  90004), tunable through `cross_origin_opener_policy` and `cross_origin_resource_policy`, or `off`.
+- No `Server` header: `remove_headers_config` strips the origin's `AmazonS3` (ZAP 10036).
+  `remove_server_header = false` keeps it.
+
+`Cross-Origin-Embedder-Policy` stays off by default, because `require-corp` blocks every
+cross-origin image, font and script that sends no CORP or CORS header; `cross_origin_embedder_policy
+= "require-corp"` or `"credentialless"` opts in. `content_security_policy.style_src_unsafe_inline`,
+true by default, keeps `style-src 'unsafe-inline'`: the Site inlines its CSS as `<style>` at
+prerender, Standupless renders `<style>` and KaTeX `style` attributes, and CarModPicker's Radix
+and sonner components inject `<style>` elements. Portfolio, Flagvane, Watchlamp and Spanwake inject
+none and can set it to false.
+
+No consumer opens a cross-origin popup that needs its opener, and none loads another product's
+frontend files cross-origin, so the defaults need no override to keep working.
+
 ## 2.70.0
 
 Targets 2.70.0.
@@ -58,26 +92,9 @@ defaults.
 
 ## 2.68.0
 
-Targets 2.68.0.
-
-### `staging-access-gate`: security headers on the gate's own responses
-
-**Plan change**: an in-place update of the gate's CloudFront function and of the login Lambda's
-code, and nothing else (SEC-47). The viewer-request function answers the login redirect, the API
-401 and any response the application handler returns without reaching the origin, so the
-distribution's response headers policy never applied to them. A ZAP baseline of
-staging.webbpulse.com flagged them for missing Strict-Transport-Security, Content-Security-Policy,
-Permissions-Policy and Cross-Origin-Embedder-Policy. Each of those responses now carries
-`strict-transport-security: max-age=31536000; includeSubDomains`, a CSP of `default-src 'none';
-frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, a Permissions-Policy that denies every
-listed feature, `cross-origin-opener-policy: same-origin`, `cross-origin-embedder-policy:
-require-corp`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. A header the
-application handler already sets is kept.
-
-The login Lambda sends the same set on every page and redirect. Its CSP is derived from the page
-markup: `style-src` allows only the pages' one inline style by SHA-256 hash, the sign-in-required
-page adds its redirect script to `script-src` by hash, and a page with no script allows none. The
-pages have no form, so `form-action` is `'none'`.
+`staging-access-gate`: the gate's own redirects, 401s and login pages send HSTS, a strict CSP,
+Permissions-Policy, COOP, COEP, nosniff and no-referrer (SEC-47). Plan change: in-place updates of
+the gate function and the login Lambda's code.
 
 ## 2.67.0
 

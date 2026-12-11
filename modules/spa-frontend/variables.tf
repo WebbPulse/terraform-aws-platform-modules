@@ -447,7 +447,7 @@ variable "viewer_request_function" {
 }
 
 variable "security_headers" {
-  description = "The response headers policy this module builds and attaches to every S3 behavior, in both cache modes, when response_headers_policy_id is null. It sends Strict-Transport-Security (max-age hsts_max_age_seconds, includeSubDomains unless hsts_include_subdomains is false, preload only when hsts_preload is true), X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy strict-origin-when-cross-origin, and a Content-Security-Policy built from an SPA baseline: default-src, connect-src, script-src, base-uri and form-action 'self'; img-src and font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src and frame-ancestors 'none'. The lists under content_security_policy add sources to their directive, and frame_src, media_src and worker_src add that directive only when non-empty. content_security_policy.mode is report_only by default, which sends the policy as Content-Security-Policy-Report-Only so browsers log violations without blocking anything; enforce sends it as Content-Security-Policy; off sends neither. report_uri adds a report-uri directive. enabled = false builds no policy, which with a null response_headers_policy_id leaves the S3 behaviors with no response headers policy, as before 2.37. name defaults to <name>-security-headers and must be unique in the account."
+  description = "The response headers policy this module builds and attaches to every S3 behavior, in both cache modes, when response_headers_policy_id is null. It sends Strict-Transport-Security (max-age hsts_max_age_seconds, includeSubDomains unless hsts_include_subdomains is false, preload only when hsts_preload is true), X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy strict-origin-when-cross-origin, and a Content-Security-Policy built from an SPA baseline: default-src, connect-src, script-src, base-uri and form-action 'self'; img-src and font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src and frame-ancestors 'none'. The lists under content_security_policy add sources to their directive, and frame_src, media_src and worker_src add that directive only when non-empty. content_security_policy.mode is report_only by default, which sends the policy as Content-Security-Policy-Report-Only so browsers log violations without blocking anything; enforce sends it as Content-Security-Policy; off sends neither. report_uri adds a report-uri directive. content_security_policy.style_src_unsafe_inline, true by default, keeps 'unsafe-inline' in style-src; set it to false once the product renders no <style> element and no style attribute in markup, so style-src is only 'self' plus style_src. It also sends a Permissions-Policy that denies accelerometer, bluetooth, camera, display-capture, geolocation, gyroscope, hid, idle-detection, magnetometer, microphone, midi, payment, serial, usb and xr-spatial-tracking to every origin; permissions_policy.features maps a feature to its allowlist and wins over that default, where an empty list denies the feature and each token is self, *, src or an https origin, which the module quotes, and permissions_policy.enabled = false sends no Permissions-Policy. cross_origin_opener_policy (same-origin by default; same-origin-allow-popups, noopener-allow-popups, unsafe-none, or off to send none) and cross_origin_resource_policy (same-origin by default; same-site, cross-origin, or off) set those headers. cross_origin_embedder_policy is off by default, because require-corp blocks every cross-origin image, font and script that does not send CORP or CORS headers; set require-corp or credentialless to opt in. remove_server_header, true by default, strips the origin's Server header. enabled = false builds no policy, which with a null response_headers_policy_id leaves the S3 behaviors with no response headers policy, as before 2.37. name defaults to <name>-security-headers and must be unique in the account."
   type = object({
     enabled                 = optional(bool, true)
     name                    = optional(string)
@@ -466,7 +466,17 @@ variable "security_headers" {
       worker_src  = optional(list(string), [])
       form_action = optional(list(string), [])
       report_uri  = optional(string)
+
+      style_src_unsafe_inline = optional(bool, true)
     }), {})
+    permissions_policy = optional(object({
+      enabled  = optional(bool, true)
+      features = optional(map(list(string)), {})
+    }), {})
+    cross_origin_opener_policy   = optional(string, "same-origin")
+    cross_origin_resource_policy = optional(string, "same-origin")
+    cross_origin_embedder_policy = optional(string, "off")
+    remove_server_header         = optional(bool, true)
   })
   default  = {}
   nullable = false
@@ -507,5 +517,31 @@ variable "security_headers" {
       ]) : can(regex("^[^\\s;,]+$", source))
     ])
     error_message = "Every security_headers.content_security_policy source must be a single non-empty token with no whitespace, semicolon or comma, such as https://api.example.com or 'sha256-...'; a semicolon would start a new directive."
+  }
+
+  validation {
+    condition     = contains(["same-origin", "same-origin-allow-popups", "noopener-allow-popups", "unsafe-none", "off"], var.security_headers.cross_origin_opener_policy)
+    error_message = "security_headers.cross_origin_opener_policy must be same-origin, same-origin-allow-popups, noopener-allow-popups, unsafe-none or off."
+  }
+
+  validation {
+    condition     = contains(["same-origin", "same-site", "cross-origin", "off"], var.security_headers.cross_origin_resource_policy)
+    error_message = "security_headers.cross_origin_resource_policy must be same-origin, same-site, cross-origin or off."
+  }
+
+  validation {
+    condition     = contains(["require-corp", "credentialless", "off"], var.security_headers.cross_origin_embedder_policy)
+    error_message = "security_headers.cross_origin_embedder_policy must be require-corp, credentialless or off."
+  }
+
+  validation {
+    condition = alltrue([
+      for feature, allowlist in var.security_headers.permissions_policy.features :
+      can(regex("^[a-z][a-z0-9-]*$", feature)) && alltrue([
+        for token in allowlist :
+        contains(["self", "*", "src"], token) || can(regex("^https://[A-Za-z0-9*.-]+(:[0-9]+)?$", token))
+      ])
+    ])
+    error_message = "Each security_headers.permissions_policy.features key must be a lowercase feature name such as camera, and each allowlist token must be self, *, src or an https origin such as https://maps.example.com with no path."
   }
 }

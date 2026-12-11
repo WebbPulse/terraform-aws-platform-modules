@@ -6,7 +6,8 @@ alias records. Client-side routes work because 403 and 404 from S3 come back as 
 200. With `access_gate` set, only 404 does: 403 goes to the gate's sign-in-required page instead.
 With `not_found_page_path` set, 404 serves that page with a real 404 status instead of the shell.
 Every S3 behavior carries a response headers policy: HSTS, nosniff, a strict referrer policy,
-`X-Frame-Options: DENY` and a Content-Security-Policy, report-only by default (see
+`X-Frame-Options: DENY`, a deny-by-default Permissions-Policy, same-origin COOP and CORP, no `Server`
+header, and a Content-Security-Policy, report-only by default (see
 [Security headers](#security-headers)).
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend`.
@@ -140,11 +141,28 @@ own headers.
 | `X-Frame-Options` | `DENY` |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Content-Security-Policy-Report-Only` | the SPA baseline below plus your sources; `Content-Security-Policy` once `mode = "enforce"` |
+| `Permissions-Policy` | `accelerometer=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()`, with `permissions_policy.features` merged over it |
+| `Cross-Origin-Opener-Policy` | `same-origin`; `cross_origin_opener_policy` sets another value or `off` |
+| `Cross-Origin-Resource-Policy` | `same-origin`; `cross_origin_resource_policy` sets another value or `off` |
+| `Cross-Origin-Embedder-Policy` | not sent; `cross_origin_embedder_policy = "require-corp"` or `"credentialless"` opts in |
+| `Server` | removed unless `remove_server_header = false` |
 
 The baseline is `default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self';
 style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self';
 form-action 'self'; frame-ancestors 'none'`. Each list adds sources to its own directive;
 `frame_src`, `media_src` and `worker_src` add that directive only when non-empty.
+`style_src_unsafe_inline = false` drops `'unsafe-inline'` from `style-src`. Keep it while the
+frontend renders `<style>` elements or `style` attributes in markup: the Site inlines its CSS at
+prerender, Standupless renders KaTeX and Mermaid output and a boot splash `<style>`, and
+CarModPicker's Radix and sonner components inject `<style>`. React's `style={...}` prop is set
+through the DOM and needs no `'unsafe-inline'`.
+
+A `permissions_policy.features` entry maps a feature to its allowlist and replaces the default for
+that feature: `[]` denies it, and tokens are `self`, `*`, `src` or an https origin, which the
+module quotes. `cross_origin_opener_policy = "same-origin-allow-popups"` is the value a site that
+opens a cross-origin sign-in popup and reads its result through `window.opener` needs.
+`cross_origin_embedder_policy` is off by default because `require-corp` blocks every cross-origin
+image, font and script that sends no CORP or CORS header.
 
 ```hcl
 security_headers = {
@@ -166,7 +184,18 @@ security_headers = {
     worker_src  = optional(list(string), [])
     form_action = optional(list(string), [])
     report_uri  = optional(string)
+
+    style_src_unsafe_inline = optional(bool, true)
   }), {})
+
+  permissions_policy = optional(object({
+    enabled  = optional(bool, true)
+    features = optional(map(list(string)), {})
+  }), {})
+  cross_origin_opener_policy   = optional(string, "same-origin")
+  cross_origin_resource_policy = optional(string, "same-origin")
+  cross_origin_embedder_policy = optional(string, "off")
+  remove_server_header         = optional(bool, true)
 }
 ```
 
