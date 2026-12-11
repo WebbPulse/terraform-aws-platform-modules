@@ -11,9 +11,7 @@ import sys
 
 REGISTRY = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/"
 
-SOURCE_RE = re.compile(
-    r'^(?P<indent>\s*)source(?P<pad>\s*)=\s*"' + re.escape(REGISTRY) + r'(?P<name>[^"]+)"\s*$'
-)
+SOURCE_RE = re.compile(r'^(?P<indent>\s*)source(?P<pad>\s*)=\s*"' + re.escape(REGISTRY) + r'(?P<name>[^"]+)"\s*$')
 VERSION_RE = re.compile(r'^\s*version\s*=\s*"[^"]*"\s*$')
 
 

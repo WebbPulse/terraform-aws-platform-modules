@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import affected_modules
 
@@ -148,10 +148,7 @@ def test_an_example_change_maps_to_its_module(repo: Path) -> None:
 
 def test_the_longest_module_prefix_owns_an_example() -> None:
     """`lambda-function-image` is lambda-function's, never a shorter accidental prefix."""
-    assert (
-        affected_modules.example_owner("lambda-function-image", ["lambda", "lambda-function"])
-        == "lambda-function"
-    )
+    assert affected_modules.example_owner("lambda-function-image", ["lambda", "lambda-function"]) == "lambda-function"
 
 
 def test_the_workflow_file_forces_every_module(repo: Path) -> None:
@@ -344,9 +341,7 @@ def test_the_python_flag_follows_its_module(repo: Path) -> None:
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     assert run(repo, base, head)["python"] == "false"
 
-    base, head = commit(
-        repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"}
-    )
+    base, head = commit(repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"})
     assert run(repo, base, head)["python"] == "true"
 
 
@@ -444,20 +439,18 @@ def test_the_step_summary_holds_a_path_to_modules_table(repo: Path) -> None:
 
 def test_the_real_repository_maps_every_example_to_a_module() -> None:
     """A guard on this repository's own layout, not the fixture's."""
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     modules = affected_modules.discover_modules(repo_root)
     examples = affected_modules.discover_examples(repo_root)
     assert modules
     assert examples
-    unowned = [
-        example for example in examples if affected_modules.example_owner(example, modules) is None
-    ]
+    unowned = [example for example in examples if affected_modules.example_owner(example, modules) is None]
     assert unowned == []
 
 
 def test_the_real_repository_reruns_github_actions_role_for_codeartifact() -> None:
     """PLAT-313: the github-actions-role contract suite sources modules/codeartifact."""
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     modules = affected_modules.discover_modules(repo_root)
     dependents = affected_modules.build_dependents(repo_root, modules)
     assert "github-actions-role" in dependents["codeartifact"]
@@ -466,7 +459,7 @@ def test_the_real_repository_reruns_github_actions_role_for_codeartifact() -> No
 
 def test_the_real_repository_validates_examples_wiring_a_changed_module() -> None:
     """An http-api change has to validate the lambda-api example that wires it."""
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     modules = affected_modules.discover_modules(repo_root)
     examples = affected_modules.discover_examples(repo_root)
     sources = affected_modules.build_example_sources(repo_root, modules, examples)

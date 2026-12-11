@@ -32,7 +32,7 @@ VALIDATE_SKIP = ("modules/acm-certificate", "modules/ses-mail-domain", "modules/
 FULL_PATHS = (
     ".github/workflows/terraform-ci.yml",
     ".github/scripts/affected_modules.py",
-    ".github/scripts/test_affected_modules.py",
+    ".github/scripts/tests/test_affected_modules.py",
     ".github/scripts/local_module_override.py",
 )
 """Files whose change can alter how every module is built, tested or validated."""
@@ -156,11 +156,7 @@ def discover_modules(repo_root: Path) -> list[str]:
     modules_dir = repo_root / "modules"
     if not modules_dir.is_dir():
         return []
-    return sorted(
-        path.name
-        for path in modules_dir.iterdir()
-        if path.is_dir() and not path.name.startswith(".")
-    )
+    return sorted(path.name for path in modules_dir.iterdir() if path.is_dir() and not path.name.startswith("."))
 
 
 def discover_examples(repo_root: Path) -> list[str]:
@@ -168,11 +164,7 @@ def discover_examples(repo_root: Path) -> list[str]:
     examples_dir = repo_root / "examples"
     if not examples_dir.is_dir():
         return []
-    return sorted(
-        path.name
-        for path in examples_dir.iterdir()
-        if path.is_dir() and not path.name.startswith(".")
-    )
+    return sorted(path.name for path in examples_dir.iterdir() if path.is_dir() and not path.name.startswith("."))
 
 
 def example_owner(example: str, modules: list[str]) -> str | None:
@@ -277,9 +269,7 @@ def build_dependents(repo_root: Path, modules: list[str]) -> dict[str, set[str]]
     return dependents
 
 
-def build_example_sources(
-    repo_root: Path, modules: list[str], examples: list[str]
-) -> dict[str, set[str]]:
+def build_example_sources(repo_root: Path, modules: list[str], examples: list[str]) -> dict[str, set[str]]:
     """Map each example to the modules it sources.
 
     Args:
@@ -292,15 +282,10 @@ def build_example_sources(
     """
     modules_dir = repo_root / "modules"
     examples_dir = repo_root / "examples"
-    return {
-        example: referenced_modules(examples_dir / example, modules_dir, modules)
-        for example in examples
-    }
+    return {example: referenced_modules(examples_dir / example, modules_dir, modules) for example in examples}
 
 
-def attribute(
-    paths: list[str], modules: list[str], examples: list[str]
-) -> tuple[Attribution, bool]:
+def attribute(paths: list[str], modules: list[str], examples: list[str]) -> tuple[Attribution, bool]:
     """Map each changed path to the modules it directly affects, before dependents.
 
     Returns the per-path attribution and whether every module is forced.
@@ -481,9 +466,7 @@ def describe(paths: list[str], modules: list[str], affected: set[str], *, all_fl
     return f"No module is affected by the {len(paths)} changed file(s)."
 
 
-def resolve(
-    diff: tuple[str, str], repo_root: Path, modules: list[str], examples: list[str]
-) -> Resolution:
+def resolve(diff: tuple[str, str], repo_root: Path, modules: list[str], examples: list[str]) -> Resolution:
     """Work out the affected modules for a diff, dependents included.
 
     Args:
@@ -550,19 +533,14 @@ def main(argv: list[str] | None = None) -> int:
 
     missing = untested_modules(repo_root, modules)
     for module in missing:
-        print(
-            f"::error::modules/{module} has no tests directory; "
-            "every module must ship a .tftest.hcl suite"
-        )
+        print(f"::error::modules/{module} has no tests directory; every module must ship a .tftest.hcl suite")
     if missing:
         return 1
 
     resolution = resolve((args.base, args.head), repo_root, modules, examples)
     affected = [module for module in modules if module in resolution.affected]
     example_sources = build_example_sources(repo_root, modules, examples)
-    selection = select_directories(
-        resolution.affected, modules, examples, repo_root, example_sources
-    )
+    selection = select_directories(resolution.affected, modules, examples, repo_root, example_sources)
 
     values = {
         "modules": json.dumps(affected),
@@ -579,9 +557,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(resolution.reason)
     print(f"modules={values['modules']}")
-    print(
-        f"all={values['all']} any={values['any']} node={values['node']} python={values['python']}"
-    )
+    print(f"all={values['all']} any={values['any']} node={values['node']} python={values['python']}")
     print(f"validate: {len(selection.validate)} directories")
     print(f"test: {len(selection.tests)} modules")
     return 0
