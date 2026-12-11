@@ -145,6 +145,55 @@ A root's own `terraform test` that loads this module must either override
 The deploy workflow closing the gap itself, by publishing when `$LATEST`'s configuration differs
 from the alias's even with no new code, belongs to the shared deploy workflow (PLAT-276).
 
+### Canary deployments
+
+`canary_enabled = true` lets the deploy job shift the API alias to a new version gradually through
+a weighted alias, and rolls it back automatically when an alarm fires. It needs `ci` delivery and is
+off by default, which creates nothing. Turning it on creates:
+
+- a CodeDeploy Lambda application named after the API function, with a deployment group named after
+  the alias, watching the alarms below and rolling back on `DEPLOYMENT_STOP_ON_ALARM` and
+  `DEPLOYMENT_FAILURE`;
+- a deployment config from `canary_steps`: `canary` sends `percentage` of traffic to the new version
+  for `interval_minutes` and then the rest, `linear` adds `percentage` every `interval_minutes`. The
+  default is 10% for 5 minutes;
+- the `<name>-canary` service role CodeDeploy assumes, allowed to read alarms and to get and update
+  the API alias only;
+- two alarms on the alias's own metrics (`FunctionName` and `Resource = <function>:<alias>`):
+  `<function>-<alias>-canary-errors`, Lambda `Errors` over `Invocations` above
+  `canary_alarm_thresholds.error_rate_percent` (5%), and `<function>-<alias>-canary-p99`, p99
+  `Duration` above `p99_duration_ms` (10 s; `p99_alarm = false` drops it). Missing data is not
+  breaching, and neither alarm has actions: CodeDeploy polls them.
+
+Rollback is driven by the alarms, not by a timer. CodeDeploy checks them throughout the shift and
+moves all traffic back to the old version as soon as one is in alarm; the interval only sets how
+long each step holds before more traffic moves. A Web Adapter app's 5xx responses are successful
+invocations, not Lambda errors, so pass the HTTP API's 5xx alarm (from `api-alarms`) in
+`canary_alarm_names`, up to 8 extra alarms.
+
+CodeDeploy costs nothing for Lambda. The alarms cost about $0.30 a month for the three metrics they
+read.
+
+The deploy job starts the deployment instead of calling `update-alias` on the API alias, with an
+AppSpec naming the alias, the current version and the new one, from the `canary` output:
+
+```bash
+current=$(aws lambda get-alias --function-name "$fn" --name "$alias" --query FunctionVersion --output text)
+appspec=$(printf '{"version":0.0,"Resources":[{"api":{"Type":"AWS::Lambda::Function","Properties":{"Name":"%s","Alias":"%s","CurrentVersion":"%s","TargetVersion":"%s"}}}]}' \
+  "$fn" "$alias" "$current" "$version")
+id=$(aws deploy create-deployment --application-name "$application" \
+  --deployment-group-name "$group" \
+  --revision "$(jq -cn --arg c "$appspec" '{revisionType: "AppSpecContent", appSpecContent: {content: $c}}')" \
+  --query deploymentId --output text)
+aws deploy wait deployment-successful --deployment-id "$id"
+```
+
+`deploy_policy_json` gains `RunCanaryDeployments` for exactly that. The shared `lambda-api-deploy`
+workflow does not do this yet and still moves the alias with `update-alias`, so a canary only runs
+once it does. While a deployment runs the alias carries a weight for the new version; the `ci` alias
+ignores `routing_config`, so a plan in the middle of a shift leaves it alone, and the pruner keeps
+any weighted version.
+
 ### `code_delivery = "terraform"`
 
 `artifact` is the code of record. A new key, version or hash updates the code. Each change, to code
@@ -439,6 +488,9 @@ grants exactly:
   `lambda:GetFunctionConfiguration`, on every function and its versions (`<arn>` and `<arn>:*`).
 - `MoveAliases`: `lambda:GetAlias` and `lambda:UpdateAlias`, on every function and every alias in
   `deploy_targets`, including `extra_aliases`.
+- `RunCanaryDeployments`, with `canary_enabled` only: `codedeploy:CreateDeployment`,
+  `GetDeployment`, `StopDeployment`, `GetDeploymentConfig`, `RegisterApplicationRevision` and
+  `GetApplicationRevision` on the canary's application, deployment group and deployment config.
 - `ReadArtifacts`: `s3:GetObject` and `s3:GetObjectVersion` on
   `arn:aws:s3:::<bucket>/<prefix>/*`. Lambda fetches the zip with the caller's credentials, not as
   a service. On an SSE-KMS bucket, also grant `kms:Decrypt` on the bucket key.
@@ -451,7 +503,9 @@ The apply calls `iam:CreateRole`, `iam:PutRolePolicy`, `iam:AttachRolePolicy` an
 `iam:PassRole` (on the roles it creates); `lambda:CreateFunction`, `UpdateFunctionConfiguration`,
 `UpdateFunctionCode` (`terraform` delivery), `PublishVersion`, `CreateAlias`, `UpdateAlias`,
 `AddPermission`, `PutFunctionConcurrency` and `InvokeFunction` (the pruner, `terraform` delivery);
-`events:PutRule` and `PutTargets`; `logs:CreateLogGroup` and `PutRetentionPolicy`; the matching
+`events:PutRule` and `PutTargets`; `logs:CreateLogGroup` and `PutRetentionPolicy`; with
+`canary_enabled`, `codedeploy:CreateApplication`, `CreateDeploymentGroup` and
+`CreateDeploymentConfig` and `cloudwatch:PutMetricAlarm`; the matching
 deletes and tags; and, with `bootstrap_package = "artifact"` or `terraform` delivery, `s3:GetObject`
 (plus `GetObjectVersion`) on the artifact. The plan reads
 the same resources with `Get*`, `List*` and `Describe*` calls.
@@ -613,6 +667,10 @@ entirely, or `warm_ping = false` to turn it off.
 | `system_log_level` | Minimum platform log level, `JSON` only | `null` |
 | `alias_name` | Alias on every function that serves traffic | `"live"` |
 | `check_live_alias` | Warn on plan when the API alias's live version differs from this configuration under `ci` delivery | `true` |
+| `canary_enabled` | Shift the API alias to new versions through CodeDeploy, rolling back on alarm; `ci` delivery only | `false` |
+| `canary_steps` | `{ type = "canary" or "linear", percentage, interval_minutes }` | `{ type = "canary", percentage = 10, interval_minutes = 5 }` |
+| `canary_alarm_thresholds` | `{ error_rate_percent, p99_alarm, p99_duration_ms, period_seconds, evaluation_periods }` | `{ 5, true, 10000, 60, 1 }` |
+| `canary_alarm_names` | Further alarms that roll a canary back, at most 8 | `[]` |
 | `warm_ping` | Invoke the API alias on a schedule with a synthetic request | `true` |
 | `warm_ping_schedule_expression` | Warm ping schedule | `"rate(5 minutes)"` |
 | `warm_ping_path` | Path of the synthetic `GET` | `"/health"` |
@@ -664,6 +722,7 @@ workers = map(object({
 | `deploy_policy_json` | The deploy step's policy |
 | `dynamodb_access_policy_json` | The policy each role's `dynamodb_access` renders, keyed `api` or `worker`; a role with none is absent |
 | `dynamodb_access_policy_arns` | ARN of each role's `<role name>-dynamodb-access` managed policy, keyed the same way |
+| `canary` | `{ application_name, deployment_group_name, deployment_config_name, function_name, alias_name, alarm_names }` for the deploy job, null when `canary_enabled` is off |
 | `warm_ping_rule_arn` | Warm ping rule ARN, null when `warm_ping` is off |
 | `warm_ping_input` | The event the warm ping sends, null when `warm_ping` is off |
 | `pruner_function_name` | Pruner function name, null when `prune_versions` is off |
