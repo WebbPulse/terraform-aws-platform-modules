@@ -112,7 +112,7 @@ locals {
     if !(local.gate_enabled && c == 403) && !(local.not_found_page_enabled && c == 404)
   ]
 
-  cloudfront_list_enabled = local.gate_enabled || local.not_found_page_enabled
+  cloudfront_list_enabled = var.missing_objects_return_404 || local.gate_enabled || local.not_found_page_enabled
 
   frontend_url = local.custom_domain ? "https://${var.aliases[0]}" : "https://${aws_cloudfront_distribution.this.domain_name}"
 

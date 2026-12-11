@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.73.0
+
+Targets 2.73.0.
+
+### `spa-frontend`: `missing_objects_return_404` grants CloudFront `s3:ListBucket`
+
+**No plan change** at the default (PLAT-401). Without `s3:ListBucket`, S3 answers a missing key with
+403, so a distribution with no access gate and no `not_found_page_path` could never return a real
+404: the viewer saw a 403, or with the default fallback a 200 carrying the SPA shell. Watchlamp's
+status page distribution (UPTM-23) serves per-tenant `pages/<page_id>/status.json` documents and
+needs a missing one to be a 404, so clients and caches can tell "no such page" from "forbidden".
+
+`missing_objects_return_404 = true` adds the `AllowCloudFrontListForMissingKeys` statement the gated
+and `not_found_page_path` paths already emit: `s3:ListBucket` on the bucket ARN for the CloudFront
+service principal, conditioned on `AWS:SourceArn` equal to this distribution, like the `GetObject`
+statement. With a gate or `not_found_page_path` as well, the policy still carries it once. It does
+not touch the custom error responses, so a 404 still listed in `spa_fallback_error_codes` becomes
+the shell; set `spa_fallback_error_codes = []` to let the 404 reach the viewer.
+
 ## 2.72.0
 
 Targets 2.72.0.
@@ -61,27 +80,10 @@ frontend files cross-origin, so the defaults need no override to keep working.
 
 ## 2.70.0
 
-Targets 2.70.0.
+`lambda-function`: `bootstrap_package = "placeholder"` starts a function from the placeholder zip
+`lambda-api` uses, now shared through the new `lambda-placeholder-package` module (PLAT-514). No plan
+change at the defaults.
 
-### `lambda-function`: start from the placeholder package, shared with `lambda-api`
-
-**No plan change** (PLAT-514). `lambda-function` gains a `bootstrap_package` input. The default,
-`code`, keeps today's behaviour, so every consumer that passes `code` plans no change. With
-`placeholder`, `code` is left null and the module sends the same placeholder zip `lambda-api` starts
-from with `CreateFunction`, so a worker's first apply needs no object in S3. Watchlamp and
-Standupless each hand-rolled an `archive_file` plus `aws_s3_object` seed for this and can drop it
-after bumping. The code attributes were already under `ignore_changes`, so the CI deploy job owns the
-code from then on.
-
-The package and its zip moved out of `lambda-api` into a new resource-free module,
-`modules/lambda-placeholder-package`, which both modules call. The zip is still built from disk with
-mode `0755`, because inline `archive_file` content loses `run.sh`'s execute bit. The zipped bytes are
-unchanged. For `lambda-api` only the data source's address and its local output path move, and
-`filename` and `source_code_hash` are ignored on existing functions, so it plans no change either.
-
-A root that pins its lock file read-only (`terraform init -lockfile=readonly`) and uses
-`lambda-function` without `lambda-api` gains `hashicorp/archive` in its lock on this bump, whichever
-value it sets.
 ## 2.69.0
 
 `acm-certificate`: `validation_record_domains` validates a subset of the names, `wait_for_validation`
