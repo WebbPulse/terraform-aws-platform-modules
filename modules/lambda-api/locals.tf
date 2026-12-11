@@ -199,82 +199,15 @@ locals {
     })
   }
 
-  dynamodb_read_write_actions = [
-    "dynamodb:BatchGetItem",
-    "dynamodb:BatchWriteItem",
-    "dynamodb:ConditionCheckItem",
-    "dynamodb:DeleteItem",
-    "dynamodb:DescribeTable",
-    "dynamodb:GetItem",
-    "dynamodb:PutItem",
-    "dynamodb:Query",
-    "dynamodb:Scan",
-    "dynamodb:TransactGetItems",
-    "dynamodb:TransactWriteItems",
-    "dynamodb:UpdateItem",
-  ]
-
-  dynamodb_read_only_actions = [
-    "dynamodb:BatchGetItem",
-    "dynamodb:DescribeTable",
-    "dynamodb:GetItem",
-    "dynamodb:Query",
-    "dynamodb:Scan",
-  ]
-
-  dynamodb_table_stream_actions = [
-    "dynamodb:DescribeStream",
-    "dynamodb:GetRecords",
-    "dynamodb:GetShardIterator",
-  ]
-
   managed_policy_size_limit = 6144
 
   dynamodb_access_roles = {
-    for role_key, role in local.roles : role_key => {
-      read_write = distinct(role.dynamodb_access.read_write)
-      read_only  = [for arn in distinct(role.dynamodb_access.read_only) : arn if !contains(role.dynamodb_access.read_write, arn)]
-      streams    = distinct(role.dynamodb_access.streams)
-    }
+    for role_key, role in local.roles : role_key => role.dynamodb_access
     if length(role.dynamodb_access.read_write) + length(role.dynamodb_access.read_only) + length(role.dynamodb_access.streams) > 0
   }
 
   dynamodb_access_policy_json = {
-    for role_key, access in local.dynamodb_access_roles : role_key => jsonencode({
-      Version = "2012-10-17"
-      Statement = concat(
-        length(access.read_write) == 0 ? [] : [
-          {
-            Sid      = "ReadWriteOwnTables"
-            Effect   = "Allow"
-            Action   = local.dynamodb_read_write_actions
-            Resource = flatten([for arn in access.read_write : [arn, "${arn}/index/*"]])
-          },
-        ],
-        length(access.read_only) == 0 ? [] : [
-          {
-            Sid      = "ReadSharedTables"
-            Effect   = "Allow"
-            Action   = local.dynamodb_read_only_actions
-            Resource = flatten([for arn in access.read_only : [arn, "${arn}/index/*"]])
-          },
-        ],
-        length(access.streams) == 0 ? [] : [
-          {
-            Sid      = "ReadTableStreams"
-            Effect   = "Allow"
-            Action   = local.dynamodb_table_stream_actions
-            Resource = [for arn in access.streams : "${arn}/stream/*"]
-          },
-          {
-            Sid      = "ListStreams"
-            Effect   = "Allow"
-            Action   = ["dynamodb:ListStreams"]
-            Resource = ["*"]
-          },
-        ],
-      )
-    })
+    for role_key, policy in module.dynamodb_access_policy : role_key => policy.json
   }
 
   pruner_function_name = coalesce(var.pruner_function_name, "${var.name}-prune")

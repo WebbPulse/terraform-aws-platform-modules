@@ -1,3 +1,9 @@
+module "dynamodb_access_policy" {
+  source = "../dynamodb-access-policy"
+
+  access = var.dynamodb_access
+}
+
 resource "aws_iam_role_policy" "dynamodb_access" {
   count = local.dynamodb_access_enabled ? 1 : 0
 
