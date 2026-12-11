@@ -218,7 +218,39 @@ run "a_custom_purpose_reaches_both_halves_of_the_pair" {
   }
 
   assert {
-    condition     = local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"] == "totp-v2"
+    condition     = contains(local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"], "totp-v2") && !contains(local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"], "totp")
     error_message = "The role policy must pin whatever purpose the consumer set, since a condition naming a different value than the package sends denies every call."
+  }
+}
+
+run "the_grant_admits_the_provider_token_purpose_on_every_role_and_the_key_policy" {
+  command = plan
+
+  variables {
+    identity_role_name   = "example-staging-identity"
+    attach_role_policies = true
+    identity_role_arn    = "arn:aws:iam::123456789012:role/example-staging-identity"
+    additional_identity_roles = {
+      worker = { role_name = "example-staging-worker", grants = ["tables", "mfa"] }
+    }
+  }
+
+  assert {
+    condition     = try(toset(local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"]), toset([local.mfa_policy_statement.Condition.StringEquals["kms:EncryptionContext:purpose"]])) == toset(["totp", "oauth-provider-token"])
+    error_message = "The role grant must admit both purposes the package sends under the MFA key: totp for seeds and oauth-provider-token for stored provider refresh tokens, or purge_user's revoke is refused."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.identity_mfa) == 1 && contains(keys(aws_iam_role_policy.additional_role_mfa), "worker")
+    error_message = "The identity role and an additional role holding the mfa grant must both carry the shared MFA policy, so a purge worker can revoke provider tokens."
+  }
+
+  assert {
+    condition = [
+      for statement in jsondecode(local.generated_mfa_key_policy).Statement :
+      try(toset(statement.Condition.StringEquals["kms:EncryptionContext:purpose"]), toset([statement.Condition.StringEquals["kms:EncryptionContext:purpose"]]))
+      if try(statement.Sid, "") == "AllowTheIdentityFunctionToSealAndOpenTotpSeeds"
+    ] == [toset(["totp", "oauth-provider-token"])]
+    error_message = "The key policy statement for identity_role_arn must admit both purposes too, or KMS refuses the call before IAM is consulted."
   }
 }

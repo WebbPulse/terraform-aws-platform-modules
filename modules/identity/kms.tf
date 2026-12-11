@@ -124,12 +124,12 @@ data "aws_iam_policy_document" "mfa_key" {
       resources = ["*"]
 
       dynamic "condition" {
-        for_each = var.mfa_encryption_context_purpose == null ? [] : [var.mfa_encryption_context_purpose]
+        for_each = var.mfa_encryption_context_purpose == null ? [] : [local.mfa_encryption_context_purposes]
 
         content {
           test     = "StringEquals"
           variable = "kms:EncryptionContext:purpose"
-          values   = [condition.value]
+          values   = condition.value
         }
       }
     }

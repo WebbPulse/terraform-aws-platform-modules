@@ -279,17 +279,21 @@ variable "mfa_encryption_key_policy_json" {
 variable "mfa_encryption_context_purpose" {
   description = <<-EOT
     The value of the `purpose` half of the encryption context, pinned in both halves of the grant
-    as a StringEquals condition on kms:EncryptionContext:purpose.
+    as a StringEquals condition on kms:EncryptionContext:purpose. The condition always admits
+    "oauth-provider-token" as well, webbpulse.identity.oauth.PROVIDER_TOKEN_PURPOSE, which the
+    package sends when it seals a linked provider's refresh token and when purge_user opens one to
+    revoke it.
 
     "totp" is webbpulse.identity.crypto.TOTP_ENCRYPTION_PURPOSE, and the package sends it on every
-    GenerateDataKey and every Decrypt. Changing it here without changing it there produces a key
-    the identity function may not use, presenting as enrolment failing with an AccessDenied that
-    names no context.
+    GenerateDataKey and every Decrypt of a TOTP seed. Changing it here without changing it there
+    produces a key the identity function may not use, presenting as enrolment failing with an
+    AccessDenied that names no context.
 
     The other half of the context, `user_id`, is deliberately NOT pinned: its value is a different
     string for every user, so no fixed condition can express it. What the purpose condition buys is
-    that this key cannot be used for anything other than TOTP seeds, so a later feature that wants
-    envelope encryption gets its own key rather than quietly widening this one.
+    that this key cannot be used for anything other than TOTP seeds and provider refresh tokens, so
+    a later feature that wants envelope encryption gets its own key rather than quietly widening
+    this one.
 
     Set it to null to omit the condition entirely, for a consumer running a package version that
     sends a different context.

@@ -144,7 +144,7 @@ Land the tables first and add `oauth_server_mcp_resource_url` once the compositi
 | `mfa_encryption_key_rotation` | Automatic annual rotation on the envelope key. | `true` |
 | `create_mfa_encryption_key_alias` | Create `alias/<name_prefix>-identity-mfa`. | `true` |
 | `mfa_encryption_key_policy_json` | Complete KMS key policy replacing the generated envelope key policy. | `null` |
-| `mfa_encryption_context_purpose` | Value pinned as `StringEquals` on `kms:EncryptionContext:purpose`. `null` omits the condition. | `"totp"` |
+| `mfa_encryption_context_purpose` | Value pinned as `StringEquals` on `kms:EncryptionContext:purpose`, together with `oauth-provider-token`. `null` omits the condition. | `"totp"` |
 | `tables` | Tables to create, keyed by the package's logical name. `{}` creates none. | the ten identity tables |
 | `point_in_time_recovery` | Module wide default for continuous backups on the tables. | `true` |
 | `deletion_protection` | Module wide default for the DynamoDB deletion protection flag. | `false` |
@@ -336,13 +336,14 @@ inline policies are enough.
 
 An entry's optional `grants` set narrows that to a subset of `"tables"`, `"signing"` and `"mfa"`.
 Left unset it is all three, so an entry written without it plans exactly as before. A worker that
-only purges needs `"tables"`: the purge deletes rows by key and through each table's `user_id`
-index, which the table grant covers, and it signs no token and opens no TOTP seed. The one KMS
-call it makes is the best effort revoke of a stored provider refresh token, which opens the token
-under the MFA key with purpose `oauth-provider-token`; the `"mfa"` grant pins purpose to
-`mfa_encryption_context_purpose`, `"totp"` by default, so the module's grants refuse that call on every role,
-including `identity_role_name`, and the purge logs it and deletes the rows regardless. The stream
-read grant is not in the set; `users_stream` alone decides it.
+only deletes rows needs `"tables"`: the purge deletes rows by key and through each table's
+`user_id` index, which the table grant covers, and it signs no token and opens no TOTP seed. The
+one KMS call it makes is the best effort revoke of a stored provider refresh token, which opens the
+token under the MFA key with purpose `oauth-provider-token`. The `"mfa"` grant admits that purpose
+alongside `mfa_encryption_context_purpose`, so a worker that should revoke provider tokens before
+deleting them takes `grants = ["tables", "mfa"]`; with `"tables"` alone the revoke is refused, and
+the purge logs it and deletes the rows regardless. The stream read grant is not in the set;
+`users_stream` alone decides it.
 
 ```hcl
   additional_identity_roles = {

@@ -7,6 +7,26 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.64.1
+
+Targets 2.64.1.
+
+### `identity`: the MFA grant admits the `oauth-provider-token` purpose
+
+**Plan change** for every consumer with the MFA key (PLAT-139). webbpulse-python seals a linked
+provider's refresh token under the MFA key with encryption context purpose `oauth-provider-token`,
+and `purge_user` opens it with that purpose to revoke it before deleting the row. The `"mfa"` grant
+pinned purpose to `mfa_encryption_context_purpose` alone, `"totp"` by default, so KMS refused both
+calls on every role, and the purge logged the failure and deleted the rows without revoking. The
+`StringEquals` condition on `kms:EncryptionContext:purpose` now lists both values, in the role
+policy (`identity_role_name`, every `additional_identity_roles` entry holding `"mfa"`, and the
+`mfa_policy_json` output) and in the generated key policy statement for `identity_role_arn`. A null
+`mfa_encryption_context_purpose` still omits the condition. No input changes.
+
+Expect in-place updates of the `identity-mfa` and `identity-<key>-mfa` inline policies and of the
+MFA key's policy. A purge worker that should revoke provider tokens needs
+`grants = ["tables", "mfa"]`.
+
 ## 2.64.0
 
 Targets 2.64.0.
@@ -52,18 +72,8 @@ on. IAM names are unique regardless of path, so changing only `role_path` now fa
 
 ## 2.62.0
 
-Targets 2.62.0.
-
-### `spa-frontend`: an optional not-found page served with a real 404 status
-
-**No plan change** for existing consumers: the new `not_found_page_path` input is null by default
-and renders nothing (PLAT-435). Set it to an object such as `/404.html` and a missing key serves
-that page with a 404 instead of the SPA shell with a 200, so a prerendered site stops returning
-soft-404s that search engines index. It drops 404 from the SPA fallback, adds a 404 custom error
-response, and grants CloudFront `s3:ListBucket` so S3 answers a missing key with 404 rather than
-403. That grant is the statement `access_gate` already adds, so with both set the policy carries it
-once. 403 handling is unchanged. Only for sites that prerender every route: a client-side route
-with no object behind it gets the not-found page.
+`spa-frontend`: an optional `not_found_page_path` serves a real 404 page for prerendered sites
+(PLAT-435). No plan change.
 
 ## 2.61.0
 
