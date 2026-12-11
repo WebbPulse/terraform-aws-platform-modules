@@ -25,6 +25,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "snapstart_applies_to_published_versions" {
   command = plan
 

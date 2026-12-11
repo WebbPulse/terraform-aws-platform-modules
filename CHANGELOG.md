@@ -7,6 +7,27 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.66.0
+
+Targets 2.66.0.
+
+### `lambda-api`: warn when the live alias serves an older configuration
+
+**No plan change**; plans gain one read and, where it applies, a warning (PLAT-276). Under
+`code_delivery = "ci"`, an apply that changes memory, timeout, layers or environment updates
+`$LATEST` only, and the alias keeps serving the previously published version until the next deploy.
+Nothing reported that, so a configuration change could sit unserved for days. A new check block,
+`api_live_alias_serves_current_configuration`, reads the API alias's live version on every plan and
+warns with the fields that differ and a prompt to re-run the deploy workflow. Check blocks never
+fail a plan, and a failed read, as before the first apply, is a warning too.
+
+A root whose own `terraform test` loads the module (Waxtrail's `infra/tests`) must override
+`data.aws_lambda_function.api_live` or set `check_live_alias = false` when it bumps, because
+`terraform test` fails a run on a check warning and a mocked read never matches.
+
+The other half of PLAT-276, having the shared deploy workflow publish when only the configuration
+changed, ships in the org `.github` repository.
+
 ## 2.65.0
 
 Targets 2.65.0.
@@ -49,22 +70,8 @@ MFA key's policy. A purge worker that should revoke provider tokens needs
 
 ## 2.64.0
 
-Targets 2.64.0.
-
-### `staging-access-gate`: let e2e roles read the authorizer's identity route config
-
-**No plan change** inside the module (PLAT-446). `ci_reader_policy_statements` gains a third
-statement, `ReadGateAuthorizerPackage`, granting `lambda:GetFunction` on the unqualified ARN of the
-gate's own authorizer, `<name>-access-gate-authorizer`, and nothing else: no `:*` qualifier, no
-wildcard. webbpulse 0.131.0 falls back to that call when `E2E_IDENTITY_ROUTE_KEYS` is unset, and
-reads `identity_jwt_config.json` from the presigned package URL it returns, which needs no S3
-grant. With it, `test_authorizer_matches_the_operation` runs on staging instead of skipping. A new
-`authorizer_function_arn` output exposes the same ARN for products that hand-write their gate
-grants.
-
-A consumer that concatenates the output into its deploy or e2e role sees one in-place update of
-that role's inline policy. A consumer whose policy already has a statement with the Sid
-`ReadGateAuthorizerPackage` must rename it before bumping.
+`staging-access-gate`: `ci_reader_policy_statements` grants `lambda:GetFunction` on the gate's
+authorizer, and a new `authorizer_function_arn` output (PLAT-446). No plan change inside the module.
 
 ## 2.63.0
 

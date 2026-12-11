@@ -26,6 +26,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "the_api_function_runs_run_sh_behind_the_pinned_web_adapter" {
   command = plan
 

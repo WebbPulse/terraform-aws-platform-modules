@@ -36,6 +36,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "the_placeholder_needs_no_object_in_s3" {
   command = plan
 

@@ -24,6 +24,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "ci_delivery_creates_an_unpublished_arm64_python_zip_from_the_placeholder" {
   command = plan
 
