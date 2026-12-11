@@ -7,6 +7,29 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.78.0
+
+Targets 2.78.0.
+
+### `lambda-api`: a new `ci` alias no longer fails the apply when a deploy publishes mid-apply
+
+**No plan change** to any resource (PLAT-547). Standupless's production apply on 2026-12-11 failed
+with `Provider produced inconsistent final plan` on a new worker alias,
+`aws_lambda_alias.ci_managed["events/teams-escalation"]`: `.function_version: was "3", but now "4"`.
+The alias took `function_version` from its function's `version`, the latest published version. With
+`publish = false` the provider plans that attribute as known, even when the function itself is being
+updated, so the plan carried `3`. The product's deploy published version 4 while the apply was
+updating the function, the provider read `4` back, and the alias's final plan no longer matched.
+`ignore_changes` on `function_version` cannot help, because it does not apply to a create.
+
+Each `ci` function now has a `data "aws_lambda_function" "ci_managed_published"` that reads its
+latest published version and depends on the functions. When a function has changes in the plan,
+Terraform defers that read to the apply, after the function is updated, so a new alias plans its
+version as unknown and takes whatever is published at that moment. When nothing changes, the read
+happens at plan time as before. Existing aliases still ignore `function_version`, so they plan no
+change. Plans now show one Lambda read per `ci` function, which needs `lambda:GetFunction` and
+`lambda:ListVersionsByFunction` on the plan role, both already in `ReadOnlyAccess`.
+
 ## 2.77.0
 
 Targets 2.77.0.
@@ -50,20 +73,8 @@ version and alias, so the extra entry would only duplicate it. Exact ARNs keep b
 
 ## 2.75.0
 
-Targets 2.75.0.
-
-### `http-api`: `e2e_reader_policy_statements` output for the e2e suite's reads
-
-**No plan change** (PLAT-233). The shared `webbpulse.e2e` suite reads the live routes and
-authorizers for its gateway route coverage check and filters the access log for the route key and
-integration that served each probe. Every API product granted that by hand, in drifting ARN forms,
-and Standupless rebuilt the log group ARN from a string that would break silently on a rename.
-
-The new output carries both grants in the `github-actions-role` `policy_statements` shape:
-`E2EReadGatewayRoutes`, `apigateway:GET` on `api_arn` and `api_arn/*`, and `E2EReadAccessLog`,
-`logs:FilterLogEvents` on `access_log_group_arn` and its `:*` streams. Concat it into whichever role
-runs the suite and delete the local copy. A product that built the gateway ARN from `api_id` sees
-the same strings; one that had no `E2EReadAccessLog` gains it.
+`http-api`: `e2e_reader_policy_statements` output carrying the e2e suite's gateway route and access
+log reads in the `github-actions-role` statement shape (PLAT-233). No plan change.
 
 ## 2.74.0
 
