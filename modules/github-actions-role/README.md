@@ -142,6 +142,11 @@ Each enabled preset renders its fixed statements into its own customer-managed p
   invoke, not the deployed functions, so a caller that predates it plans no change. The smoke
   invoke calls an alias, so the grant covers `<arn>:*`. Pass the same list as `function_arns` to
   smoke every deployed function.
+- Both Lambda presets accept a function name prefix ending in one `*`, such as
+  `arn:aws:lambda:<region>:<account>:function:standupless-staging-*`, so new functions under the
+  prefix are covered without a module change. The prefix must be non-empty: `function:*` and a `*`
+  anywhere but the end fail validation. `lambda_zip_deploy` grants a prefix ARN as is, without an
+  extra `<arn>:*`, because the trailing `*` already matches every version and alias.
 - `codeartifact_read` defaults to the WebbPulse-Artifacts domain (`432410731887`, `webbpulse`, the
   five repositories) and the provider's region, so `codeartifact_read = {}` is the whole grant. It
   also grants the package ARNs, because the package-level read actions such as

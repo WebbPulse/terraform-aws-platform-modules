@@ -177,7 +177,7 @@ variable "policy_statements" {
 }
 
 variable "lambda_image_deploy" {
-  description = "Preset for deploying container image Lambda functions. function_arns get lambda:UpdateFunctionCode, PublishVersion, GetFunction, GetFunctionConfiguration and GetFunctionCodeSigningConfig (sid LambdaImageDeploy). invoke_function_arns get lambda:InvokeFunction for a post deploy smoke invoke (sid LambdaSmokeInvoke); null reuses function_arns and an empty list grants no invoke. The statements go in a managed policy named <role_name>-lambda-image-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
+  description = "Preset for deploying container image Lambda functions. function_arns get lambda:UpdateFunctionCode, PublishVersion, GetFunction, GetFunctionConfiguration and GetFunctionCodeSigningConfig (sid LambdaImageDeploy). invoke_function_arns get lambda:InvokeFunction for a post deploy smoke invoke (sid LambdaSmokeInvoke); null reuses function_arns and an empty list grants no invoke. Each ARN names one function, or ends in a single * after a non-empty name prefix, such as arn:aws:lambda:<region>:<account>:function:<product>-<env>-*, to cover every function with that prefix, including ones added later; a bare function:* is rejected. The statements go in a managed policy named <role_name>-lambda-image-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
     function_arns        = list(string)
     invoke_function_arns = optional(list(string))
@@ -192,14 +192,14 @@ variable "lambda_image_deploy" {
   validation {
     condition = var.lambda_image_deploy == null || alltrue([
       for arn in concat(try(var.lambda_image_deploy.function_arns, []), try(var.lambda_image_deploy.invoke_function_arns, null) == null ? [] : var.lambda_image_deploy.invoke_function_arns) :
-      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+\\*?$", arn))
     ])
-    error_message = "Every lambda_image_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>."
+    error_message = "Every lambda_image_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>, or a function name prefix with one trailing *, such as function:<product>-<env>-*. A bare function:* and a * anywhere else are rejected."
   }
 }
 
 variable "lambda_zip_deploy" {
-  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). invoke_function_arns get lambda:InvokeFunction on each function and on <arn>:*, so a post deploy smoke invoke of an alias is allowed (sid LambdaSmokeInvoke). Unlike lambda_image_deploy, omitting it or passing an empty list grants no invoke, so callers that predate the input plan no change; pass the same ARNs as function_arns to smoke the deployed functions. Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. The statement goes in a managed policy named <role_name>-lambda-zip-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
+  description = "Preset for deploying zip Lambda functions that sit behind an alias, such as the lambda-api module's API and worker functions. function_arns get lambda:GetFunction, GetFunctionConfiguration, UpdateFunctionCode, PublishVersion, GetAlias and UpdateAlias on each function and on <arn>:*, which covers its versions and aliases (sid LambdaZipDeploy). invoke_function_arns get lambda:InvokeFunction on each function and on <arn>:*, so a post deploy smoke invoke of an alias is allowed (sid LambdaSmokeInvoke). Unlike lambda_image_deploy, omitting it or passing an empty list grants no invoke, so callers that predate the input plan no change; pass the same ARNs as function_arns to smoke the deployed functions. Pass unqualified ARNs; from lambda-api write concat([module.lambda_api.function_arn], [for w in values(module.lambda_api.workers) : w.function_arn]), or build them from the function names as arn:aws:lambda:<region>:<account>:function:<name> so the policy does not wait on the functions. An ARN may instead end in a single * after a non-empty function name prefix, such as function:<product>-<env>-*, to cover every function with that prefix; the * already matches the qualifiers, so such an ARN is granted as is, without an extra <arn>:*. A bare function:* is rejected. The statement goes in a managed policy named <role_name>-lambda-zip-deploy attached to the role, not in the inline policy. Null, the default, adds nothing."
   type = object({
     function_arns        = list(string)
     invoke_function_arns = optional(list(string), [])
@@ -214,9 +214,9 @@ variable "lambda_zip_deploy" {
   validation {
     condition = var.lambda_zip_deploy == null || alltrue([
       for arn in concat(try(var.lambda_zip_deploy.function_arns, []), try(var.lambda_zip_deploy.invoke_function_arns, [])) :
-      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", arn))
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+\\*?$", arn))
     ])
-    error_message = "Every lambda_zip_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>; the preset adds the :* qualifier itself."
+    error_message = "Every lambda_zip_deploy ARN must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>, or a function name prefix with one trailing *, such as function:<product>-<env>-*; the preset adds the :* qualifier itself. A bare function:* and a * anywhere else are rejected."
   }
 
   validation {

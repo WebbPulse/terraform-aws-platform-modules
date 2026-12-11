@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.76.0
+
+Targets 2.76.0.
+
+### `github-actions-role`: Lambda deploy ARNs accept a trailing-wildcard function prefix
+
+**No plan change** for existing callers (PLAT-549). `lambda_image_deploy` and `lambda_zip_deploy`
+only took exact function ARNs, so every new function a product added had to be named in its deploy
+role by hand. Both presets now also accept an ARN that ends in one `*` after a non-empty function
+name prefix, such as `arn:aws:lambda:<region>:<account>:function:standupless-staging-*`, which
+covers every function under that prefix, including ones added later, while keeping the role scoped
+to the product's own functions. A bare `function:*` and a `*` anywhere but the end still fail
+validation.
+
+`lambda_zip_deploy` grants a prefix ARN as is, in both `LambdaZipDeploy` and `LambdaSmokeInvoke`,
+without the `<arn>:*` entry it adds for an exact ARN: the trailing `*` already matches every
+version and alias, so the extra entry would only duplicate it. Exact ARNs keep both entries.
+
 ## 2.75.0
 
 Targets 2.75.0.
@@ -51,22 +69,8 @@ existing alias leaves unset, and plans no change.
 
 ## 2.73.0
 
-Targets 2.73.0.
-
-### `spa-frontend`: `missing_objects_return_404` grants CloudFront `s3:ListBucket`
-
-**No plan change** at the default (PLAT-401). Without `s3:ListBucket`, S3 answers a missing key with
-403, so a distribution with no access gate and no `not_found_page_path` could never return a real
-404: the viewer saw a 403, or with the default fallback a 200 carrying the SPA shell. Watchlamp's
-status page distribution (UPTM-23) serves per-tenant `pages/<page_id>/status.json` documents and
-needs a missing one to be a 404, so clients and caches can tell "no such page" from "forbidden".
-
-`missing_objects_return_404 = true` adds the `AllowCloudFrontListForMissingKeys` statement the gated
-and `not_found_page_path` paths already emit: `s3:ListBucket` on the bucket ARN for the CloudFront
-service principal, conditioned on `AWS:SourceArn` equal to this distribution, like the `GetObject`
-statement. With a gate or `not_found_page_path` as well, the policy still carries it once. It does
-not touch the custom error responses, so a 404 still listed in `spa_fallback_error_codes` becomes
-the shell; set `spa_fallback_error_codes = []` to let the 404 reach the viewer.
+`spa-frontend`: `missing_objects_return_404 = true` grants CloudFront `s3:ListBucket` so a missing
+key returns a real 404 instead of a 403 (PLAT-401). No plan change at the default.
 
 ## 2.72.0
 
