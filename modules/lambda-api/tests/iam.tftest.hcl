@@ -48,6 +48,13 @@ override_resource {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "the_runtime_policy_grants_only_the_own_log_groups_by_default" {
   command = plan
 

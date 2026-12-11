@@ -75,6 +75,17 @@ locals {
     source_code_hash  = local.artifact.source_code_hash
   }
 
+  api_live_fields = {
+    memory_size       = jsonencode(local.functions.api.memory_size)
+    timeout           = jsonencode(local.functions.api.timeout)
+    runtime           = jsonencode(var.runtime)
+    handler           = jsonencode(local.functions.api.handler)
+    architectures     = jsonencode(var.architectures)
+    layers            = jsonencode(local.functions.api.layers)
+    ephemeral_storage = jsonencode([{ size = local.functions.api.ephemeral_storage_size }])
+    environment       = jsonencode(length(local.functions.api.environment_variables) > 0 ? [{ variables = local.functions.api.environment_variables }] : [])
+  }
+
   aliases = merge([
     for k, f in local.functions : {
       for a in concat([var.alias_name], f.extra_aliases) : "${k}/${a}" => {

@@ -24,6 +24,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "terraform_delivery_publishes_and_moves_every_alias_in_the_apply" {
   command = plan
 

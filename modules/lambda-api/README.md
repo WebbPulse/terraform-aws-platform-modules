@@ -118,6 +118,33 @@ A plane apply that changes configuration (environment, layers, memory, timeout, 
 re-run the app's deploy workflow (`workflow_dispatch`) to publish the new configuration with the
 current code. Until the first deploy, every alias serves `$LATEST`, the bootstrap package.
 
+### Live alias drift check
+
+That gap is easy to miss, because the apply succeeds and nothing is wrong with `$LATEST`. So every
+plan under `ci` delivery reads the API alias's live version (`check_live_alias`, on by default) and
+compares its memory, timeout, runtime, handler, architectures, layers, ephemeral storage and
+environment with this configuration. When they differ, the plan and apply carry a warning that
+names the version and the fields:
+
+```
+example-production-api:live serves version 41, whose environment, memory_size differ from this
+configuration. ...
+```
+
+The warning shows on the plan that makes the change, since the live version has not moved yet, and
+on every plan after it until a deploy publishes. It is a check block, so it never fails a plan or an
+apply. A failed read, such as before the function exists, is a warning too. An alias still on
+`$LATEST` before the first deploy passes. Workers and VPC settings are not compared; they change
+alongside the API in practice, and the warning on the API is the prompt to redeploy them all.
+
+The check needs `lambda:GetFunction` on the alias, which the plan roles' `ReadOnlyAccess` grants.
+A root's own `terraform test` that loads this module must either override
+`data.aws_lambda_function.api_live` (with `version = "$LATEST"`, for example) or set
+`check_live_alias = false`, because a mocked or unreachable read fails the run there.
+
+The deploy workflow closing the gap itself, by publishing when `$LATEST`'s configuration differs
+from the alias's even with no new code, belongs to the shared deploy workflow (PLAT-276).
+
 ### `code_delivery = "terraform"`
 
 `artifact` is the code of record. A new key, version or hash updates the code. Each change, to code
@@ -585,6 +612,7 @@ entirely, or `warm_ping = false` to turn it off.
 | `application_log_level` | Minimum application log level, `JSON` only | `null` |
 | `system_log_level` | Minimum platform log level, `JSON` only | `null` |
 | `alias_name` | Alias on every function that serves traffic | `"live"` |
+| `check_live_alias` | Warn on plan when the API alias's live version differs from this configuration under `ci` delivery | `true` |
 | `warm_ping` | Invoke the API alias on a schedule with a synthetic request | `true` |
 | `warm_ping_schedule_expression` | Warm ping schedule | `"rate(5 minutes)"` |
 | `warm_ping_path` | Path of the synthetic `GET` | `"/health"` |

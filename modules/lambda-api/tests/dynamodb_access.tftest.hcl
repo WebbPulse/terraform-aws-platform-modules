@@ -48,6 +48,13 @@ override_resource {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "no_dynamodb_policy_by_default" {
   command = plan
 

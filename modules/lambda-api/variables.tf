@@ -620,3 +620,16 @@ variable "bootstrap_package" {
     error_message = "bootstrap_package must be placeholder or artifact."
   }
 }
+
+variable "check_live_alias" {
+  description = <<-EOT
+    Under code_delivery ci, read the API alias's live version on every plan and warn when its memory,
+    timeout, runtime, handler, architectures, layers, ephemeral storage or environment differ from
+    this configuration. Terraform updates $LATEST only, so such a change serves only once the deploy
+    job next publishes. The warning names the fields and asks for a deploy re-run. A failed read,
+    as before the function exists, is a warning too and never blocks the plan. Set false in a root's
+    own terraform tests that mock the provider without overriding data.aws_lambda_function.api_live.
+  EOT
+  type        = bool
+  default     = true
+}

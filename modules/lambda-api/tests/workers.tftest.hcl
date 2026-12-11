@@ -24,6 +24,13 @@ override_data {
   }
 }
 
+override_data {
+  target = data.aws_lambda_function.api_live
+  values = {
+    version = "$LATEST"
+  }
+}
+
 run "workers_get_their_own_settings_the_shared_role_and_extra_aliases" {
   command = plan
 
