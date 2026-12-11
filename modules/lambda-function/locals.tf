@@ -2,6 +2,17 @@ locals {
   role_name      = coalesce(var.role_name, "${var.function_name}-role")
   log_group_name = coalesce(var.log_group_name, "/aws/lambda/${var.function_name}")
 
+  placeholder_bootstrap = var.bootstrap_package == "placeholder"
+
+  code = local.placeholder_bootstrap ? {
+    filename          = one(module.placeholder[*].output_path)
+    s3_bucket         = null
+    s3_key            = null
+    s3_object_version = null
+    image_uri         = null
+    source_code_hash  = one(module.placeholder[*].output_base64sha256)
+  } : var.code
+
   any_event_source = length(var.sqs_event_sources) > 0 || length(var.dynamodb_stream_event_sources) > 0
 
   events_environment = local.any_event_source ? {

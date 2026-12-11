@@ -65,8 +65,8 @@ locals {
     s3_bucket         = null
     s3_key            = null
     s3_object_version = null
-    filename          = one(data.archive_file.placeholder[*].output_path)
-    source_code_hash  = one(data.archive_file.placeholder[*].output_base64sha256)
+    filename          = one(module.placeholder[*].output_path)
+    source_code_hash  = one(module.placeholder[*].output_base64sha256)
     } : {
     s3_bucket         = local.artifact.s3_bucket
     s3_key            = local.artifact.s3_key

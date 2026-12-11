@@ -188,8 +188,8 @@ widen it. Every function reads the same zip, so the API and the workers always r
 With `ci` delivery the functions need code to exist before the deploy job can ship any, and that job
 runs only after they exist. `bootstrap_package` says where the first code comes from.
 
-`placeholder`, the default, needs nothing in S3. The module zips `lambda/placeholder/package` on the
-Terraform runner and sends it with the `CreateFunction` call, so the module and the product's zip
+`placeholder`, the default, needs nothing in S3. The module zips the package in
+`modules/lambda-placeholder-package`, shared with `lambda-function`, on the Terraform runner and sends it with the `CreateFunction` call, so the module and the product's zip
 CI can merge in one PR and apply in each environment without waiting on a first build, and the run
 role needs no write on the artifact bucket. `artifact.s3_key` can name an object that does not exist
 yet: only its directory is used, as the deploy job's read prefix. The package is a `run.sh` that
