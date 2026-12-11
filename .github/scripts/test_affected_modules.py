@@ -2,8 +2,9 @@
 
 The fixture repository is a miniature of this one: three modules with tests, a
 handful of examples whose names are prefixed with their module, a root `versions.tf`
-and a workflow file. One test rewires two modules into a relative source chain to
-cover the dependent map, which the real repository does not currently exercise.
+and a workflow file. Several tests rewire modules, test suites or examples into
+relative sources to cover the dependent map; a final pair checks the map against
+this repository's own wiring.
 """
 
 import json
@@ -235,6 +236,88 @@ def test_the_dependent_map_is_empty_without_relative_sources(repo):
     assert all(not value for value in dependents.values())
 
 
+def test_a_test_suite_reading_another_module_pulls_in_its_owner(repo):
+    """A `.tftest.hcl` run block sources relative to the module root, as terraform test does."""
+    write(
+        repo,
+        "modules/http-api/tests/contract.tftest.hcl",
+        'run "contract" {\n  module {\n    source = "../lambda-function"\n  }\n}\n',
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "contract")
+
+    base, head = commit(repo, {"modules/lambda-function/main.tf": "# changed\n"})
+    result = run(repo, base, head)
+    assert json.loads(result["modules"]) == ["http-api", "lambda-function"]
+    assert json.loads(result["test"]) == ["modules/http-api", "modules/lambda-function"]
+
+
+def test_a_fixture_pointing_back_at_its_own_module_adds_no_dependent(repo):
+    """Fixtures wrap their own module with `../../..`, which is not a dependency."""
+    write(
+        repo,
+        "modules/http-api/tests/fixtures/wrap/main.tf",
+        'module "under_test" {\n  source = "../../.."\n}\n',
+    )
+    write(
+        repo,
+        "modules/http-api/tests/wrap.tftest.hcl",
+        'run "wrap" {\n  module {\n    source = "./tests/fixtures/wrap"\n  }\n}\n',
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "fixture")
+
+    dependents = affected_modules.build_dependents(repo, affected_modules.discover_modules(repo))
+    assert all(not value for value in dependents.values())
+
+
+def test_a_fixture_reading_another_module_pulls_in_its_owner(repo):
+    """A fixture's `.tf` sources resolve against the fixture's own directory."""
+    write(
+        repo,
+        "modules/http-api/tests/fixtures/gate/main.tf",
+        'module "gate" {\n  source = "../../../../staging-access-gate"\n}\n',
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "fixture")
+
+    base, head = commit(repo, {"modules/staging-access-gate/main.tf": "# changed\n"})
+    assert json.loads(run(repo, base, head)["modules"]) == ["http-api", "staging-access-gate"]
+
+
+def test_an_example_sourcing_a_changed_module_is_validated(repo):
+    """An example wiring a second module breaks when that module's interface moves."""
+    write(
+        repo,
+        "examples/lambda-function-basic/api.tf",
+        'module "api" {\n  source = "../../modules/http-api"\n}\n',
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "wire example")
+
+    base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
+    result = run(repo, base, head)
+    assert json.loads(result["modules"]) == ["http-api"]
+    assert json.loads(result["test"]) == ["modules/http-api"]
+    assert json.loads(result["validate"]) == [
+        "modules/http-api",
+        "examples/http-api-basic",
+        "examples/http-api-strangler",
+        "examples/lambda-function-basic",
+    ]
+
+
+def test_the_example_source_map_reads_every_local_module(repo):
+    """Each fixture example sources only its own module until a test rewires one."""
+    sources = affected_modules.build_example_sources(
+        repo,
+        affected_modules.discover_modules(repo),
+        affected_modules.discover_examples(repo),
+    )
+    assert sources["lambda-function-image"] == {"lambda-function"}
+    assert sources["staging-access-gate-complete"] == {"staging-access-gate"}
+
+
 def test_the_node_flag_follows_its_module(repo):
     """The node suite belongs to staging-access-gate and runs only when it is affected."""
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
@@ -367,3 +450,24 @@ def test_the_real_repository_maps_every_example_to_a_module():
         example for example in examples if affected_modules.example_owner(example, modules) is None
     ]
     assert unowned == []
+
+
+def test_the_real_repository_reruns_github_actions_role_for_codeartifact():
+    """PLAT-313: the github-actions-role contract suite sources modules/codeartifact."""
+    repo_root = Path(__file__).resolve().parents[2]
+    modules = affected_modules.discover_modules(repo_root)
+    dependents = affected_modules.build_dependents(repo_root, modules)
+    assert "github-actions-role" in dependents["codeartifact"]
+    assert "status-page" in dependents["spa-frontend"]
+
+
+def test_the_real_repository_validates_examples_wiring_a_changed_module():
+    """An http-api change has to validate the lambda-api example that wires it."""
+    repo_root = Path(__file__).resolve().parents[2]
+    modules = affected_modules.discover_modules(repo_root)
+    examples = affected_modules.discover_examples(repo_root)
+    sources = affected_modules.build_example_sources(repo_root, modules, examples)
+    validate, _tests, _node, _python = affected_modules.select_directories(
+        {"http-api"}, modules, examples, repo_root, sources
+    )
+    assert "examples/lambda-api-basic" in validate

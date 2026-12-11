@@ -4,14 +4,15 @@ A module is an immediate subdirectory of `modules/`. Every changed path is
 attributed to the modules it can reach: a file under `modules/<name>/` belongs to
 that module, a file under `examples/<name>-<variant>/` belongs to the module its
 directory name is prefixed with, and anything that can move every module at once
-belongs to all of them. A module another module pulls in through a relative
-`source = "../x"` path also drags in its dependents, so a change to a shared
-module still runs whoever embeds it.
+belongs to all of them. A module another module reads through a relative
+`source` path, whether from its own `.tf` files, a test fixture or a
+`.tftest.hcl` run block, also drags in its dependents, so a change to a shared
+module still runs every suite that embeds it.
 
 The resulting module set drives three matrices: the directories to validate
-(each affected module plus its examples, minus the ones needing a caller supplied
-provider alias), the modules to test, and whether the node and python suites have
-to run. A base that cannot be resolved is reported as unknown, which yields every
+(each affected module plus its own examples and every example sourcing an
+affected module, minus the ones needing a caller supplied provider alias), the
+modules to test, and whether the node and python suites have to run. A base that cannot be resolved is reported as unknown, which yields every
 module.
 """
 
@@ -40,8 +41,8 @@ NODE_MODULE = "staging-access-gate"
 PYTHON_MODULE = "ses-forwarder"
 """The one module carrying a pytest suite alongside its terraform tests."""
 
-RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.\.[^"]*)"\s*$')
-"""A module block pointing at a sibling directory rather than the registry."""
+RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.{1,2}/[^"]*)"\s*$')
+"""A module block pointing at a local directory rather than the registry."""
 
 
 class Unknown(Exception):
@@ -137,38 +138,87 @@ def example_owner(example, modules):
     return best
 
 
-def build_dependents(repo_root, modules):
-    """Map each module to the modules that embed it through a relative source.
+def relative_sources(path: Path, anchor: Path) -> list[Path]:
+    """Resolve every relative module `source` in one Terraform file.
 
-    The map is transitive, so changing a module deep in a chain still reaches
-    everyone above it. Empty when no module references another, which is the
-    current shape of this repository.
+    Args:
+        path: The `.tf` or `.tftest.hcl` file to read.
+        anchor: The directory its relative sources resolve against: the file's
+            own directory for `.tf`, the module root for `.tftest.hcl`, since
+            `terraform test` runs from there.
+
+    Returns:
+        The resolved target directories, in file order; empty when the file
+        cannot be read.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    targets: list[Path] = []
+    for line in text.splitlines():
+        match = RELATIVE_SOURCE_RE.match(line)
+        if match:
+            targets.append((anchor / match.group(1)).resolve())
+    return targets
+
+
+def referenced_modules(root: Path, modules_dir: Path, modules: list[str]) -> set[str]:
+    """Name the modules a directory tree reads through relative sources.
+
+    Args:
+        root: A module or example directory; its `.tf` files and `.tftest.hcl`
+            suites are scanned recursively, `.terraform` caches excepted.
+        modules_dir: The repository's `modules/` directory.
+        modules: The known module names.
+
+    Returns:
+        Every known module some file under root sources, which can include the
+        module root itself when a test fixture points back at it.
+    """
+    resolved_modules_dir = modules_dir.resolve()
+    known = set(modules)
+    found: set[str] = set()
+    files = [(path, path.parent) for path in sorted(root.rglob("*.tf"))]
+    files += [(path, root) for path in sorted(root.rglob("*.tftest.hcl"))]
+    for path, anchor in files:
+        if ".terraform" in path.relative_to(root).parts:
+            continue
+        for target in relative_sources(path, anchor):
+            try:
+                parts = target.relative_to(resolved_modules_dir).parts
+            except ValueError:
+                continue
+            if len(parts) == 1 and parts[0] in known:
+                found.add(parts[0])
+    return found
+
+
+def build_dependents(repo_root: Path, modules: list[str]) -> dict[str, set[str]]:
+    """Map each module to the modules that read it through a relative source.
+
+    A module reads another when its own code, a test fixture, or a
+    `.tftest.hcl` run block sources it. The map is transitive, so changing a
+    module deep in a chain still reaches everyone above it.
+
+    Args:
+        repo_root: The repository root.
+        modules: The known module names.
+
+    Returns:
+        Each module mapped to its dependents, never including itself.
     """
     modules_dir = repo_root / "modules"
-    direct = {module: set() for module in modules}
+    direct: dict[str, set[str]] = {module: set() for module in modules}
     for module in modules:
-        root = modules_dir / module
-        for path in sorted(root.rglob("*.tf")):
-            try:
-                text = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            for line in text.splitlines():
-                match = RELATIVE_SOURCE_RE.match(line)
-                if not match:
-                    continue
-                target = (path.parent / match.group(1)).resolve()
-                try:
-                    relative = target.relative_to(modules_dir.resolve())
-                except ValueError:
-                    continue
-                parts = relative.parts
-                if len(parts) == 1 and parts[0] in direct and parts[0] != module:
-                    direct[parts[0]].add(module)
+        for target in referenced_modules(modules_dir / module, modules_dir, modules):
+            if target != module:
+                direct[target].add(module)
 
-    dependents = {}
+    dependents: dict[str, set[str]] = {}
     for module in modules:
-        seen, stack = set(), list(direct[module])
+        seen: set[str] = set()
+        stack = list(direct[module])
         while stack:
             current = stack.pop()
             if current in seen:
@@ -178,6 +228,27 @@ def build_dependents(repo_root, modules):
         seen.discard(module)
         dependents[module] = seen
     return dependents
+
+
+def build_example_sources(
+    repo_root: Path, modules: list[str], examples: list[str]
+) -> dict[str, set[str]]:
+    """Map each example to the modules it sources.
+
+    Args:
+        repo_root: The repository root.
+        modules: The known module names.
+        examples: The known example names.
+
+    Returns:
+        Each example mapped to every module its configuration sources locally.
+    """
+    modules_dir = repo_root / "modules"
+    examples_dir = repo_root / "examples"
+    return {
+        example: referenced_modules(examples_dir / example, modules_dir, modules)
+        for example in examples
+    }
 
 
 def attribute(paths, modules, examples):
@@ -224,12 +295,30 @@ def attribute(paths, modules, examples):
     return attribution, forced
 
 
-def select_directories(affected, modules, examples, repo_root):
-    """The validate directories, test modules, node flag and python flag for an affected set.
+def select_directories(
+    affected: set[str],
+    modules: list[str],
+    examples: list[str],
+    repo_root: Path,
+    example_sources: dict[str, set[str]],
+) -> tuple[list[str], list[str], bool, bool]:
+    """Pick the directories and suites CI runs for an affected set.
 
     A module is validated and tested when it is affected; an example is validated
-    when its owning module is. The skip list drops the directories that cannot
-    stand alone, and only a module holding a `tests` directory can be tested.
+    when its owning module is, or when any module it sources is. The skip list
+    drops the directories that cannot stand alone, and only a module holding a
+    `tests` directory can be tested.
+
+    Args:
+        affected: The affected module names, dependents included.
+        modules: The known module names.
+        examples: The known example names.
+        repo_root: The repository root.
+        example_sources: Each example mapped to the modules it sources.
+
+    Returns:
+        The validate directories, the test directories, the node flag and the
+        python flag.
     """
     validate = []
     for module in modules:
@@ -240,7 +329,8 @@ def select_directories(affected, modules, examples, repo_root):
             validate.append(directory)
     for example in examples:
         owner = example_owner(example, modules)
-        if owner is None or owner in affected:
+        sources_affected = bool(example_sources.get(example, set()) & affected)
+        if owner is None or owner in affected or sources_affected:
             directory = f"examples/{example}"
             if directory not in VALIDATE_SKIP:
                 validate.append(directory)
@@ -372,7 +462,10 @@ def main(argv=None):
             reason = f"No module is affected by the {len(paths)} changed file(s)."
 
     affected = [module for module in modules if module in affected_set]
-    validate, tests, node, python = select_directories(affected_set, modules, examples, repo_root)
+    example_sources = build_example_sources(repo_root, modules, examples)
+    validate, tests, node, python = select_directories(
+        affected_set, modules, examples, repo_root, example_sources
+    )
 
     values = {
         "modules": json.dumps(affected),
