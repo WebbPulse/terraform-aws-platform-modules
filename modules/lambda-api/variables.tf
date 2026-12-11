@@ -633,3 +633,112 @@ variable "check_live_alias" {
   type        = bool
   default     = true
 }
+
+variable "canary_enabled" {
+  description = <<-EOT
+    Create a CodeDeploy Lambda application, deployment group and deployment config for the API
+    alias, with CloudWatch alarms on its error rate and p99 duration, so the deploy job can shift
+    traffic to a new version by canary_steps through a weighted alias instead of moving the alias
+    at once. CodeDeploy rolls the alias back to the old version the moment any alarm in the group
+    fires during the shift. The deploy job starts the deployment; see the canary output. Needs
+    code_delivery ci. Off by default, which creates nothing and changes no plan.
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.canary_enabled || var.code_delivery == "ci"
+    error_message = "canary_enabled needs code_delivery ci: under terraform delivery each apply moves the alias itself, so there is no deploy for CodeDeploy to shift."
+  }
+}
+
+variable "canary_steps" {
+  description = <<-EOT
+    How a canary deployment shifts the API alias to a new version.
+      type              canary, the default: percentage of traffic for interval_minutes, then
+                        the rest at once; or linear: percentage more every interval_minutes
+                        until all of it has moved
+      percentage        whole percent of traffic per step, 1 to 99
+      interval_minutes  minutes between steps, 1 to 2880; alarms are watched throughout and
+                        roll back as soon as one fires, not at the end of the interval
+  EOT
+  type = object({
+    type             = optional(string, "canary")
+    percentage       = optional(number, 10)
+    interval_minutes = optional(number, 5)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = contains(["canary", "linear"], var.canary_steps.type)
+    error_message = "canary_steps.type must be canary or linear."
+  }
+
+  validation {
+    condition     = floor(var.canary_steps.percentage) == var.canary_steps.percentage && var.canary_steps.percentage >= 1 && var.canary_steps.percentage <= 99
+    error_message = "canary_steps.percentage must be a whole number from 1 to 99."
+  }
+
+  validation {
+    condition     = floor(var.canary_steps.interval_minutes) == var.canary_steps.interval_minutes && var.canary_steps.interval_minutes >= 1 && var.canary_steps.interval_minutes <= 2880
+    error_message = "canary_steps.interval_minutes must be a whole number from 1 to 2880."
+  }
+}
+
+variable "canary_alarm_thresholds" {
+  description = <<-EOT
+    The alarms on the API alias that roll a canary deployment back. Both read the alias's own
+    metrics (FunctionName and Resource <function>:<alias>), so they cover the old and new versions
+    while traffic is split.
+      error_rate_percent  Lambda Errors over Invocations above this percent, 0 to 100
+      p99_alarm           false creates no latency alarm
+      p99_duration_ms     p99 Duration above this many milliseconds, 1 to 900000. The default
+                          stays clear of the new version's cold starts
+      period_seconds      metric period, 10, 30 or a multiple of 60
+      evaluation_periods  consecutive breaching periods before an alarm fires, 1 to 10
+    Lambda Errors count unhandled failures only: a Web Adapter app's 5xx responses succeed as
+    invocations. Pass the API's 5xx alarm in canary_alarm_names to roll back on those too.
+  EOT
+  type = object({
+    error_rate_percent = optional(number, 5)
+    p99_alarm          = optional(bool, true)
+    p99_duration_ms    = optional(number, 10000)
+    period_seconds     = optional(number, 60)
+    evaluation_periods = optional(number, 1)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.canary_alarm_thresholds.error_rate_percent >= 0 && var.canary_alarm_thresholds.error_rate_percent <= 100
+    error_message = "canary_alarm_thresholds.error_rate_percent must be from 0 to 100."
+  }
+
+  validation {
+    condition     = var.canary_alarm_thresholds.p99_duration_ms >= 1 && var.canary_alarm_thresholds.p99_duration_ms <= 900000
+    error_message = "canary_alarm_thresholds.p99_duration_ms must be from 1 to 900000."
+  }
+
+  validation {
+    condition     = contains([10, 30], var.canary_alarm_thresholds.period_seconds) || (var.canary_alarm_thresholds.period_seconds >= 60 && var.canary_alarm_thresholds.period_seconds % 60 == 0)
+    error_message = "canary_alarm_thresholds.period_seconds must be 10, 30 or a multiple of 60."
+  }
+
+  validation {
+    condition     = floor(var.canary_alarm_thresholds.evaluation_periods) == var.canary_alarm_thresholds.evaluation_periods && var.canary_alarm_thresholds.evaluation_periods >= 1 && var.canary_alarm_thresholds.evaluation_periods <= 10
+    error_message = "canary_alarm_thresholds.evaluation_periods must be a whole number from 1 to 10."
+  }
+}
+
+variable "canary_alarm_names" {
+  description = "Further CloudWatch alarm names in this account and region that roll a canary deployment back, such as the HTTP API's 5xx alarm. At most 8, as CodeDeploy watches 10 alarms per deployment group and the module adds up to 2."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.canary_alarm_names) <= 8 && alltrue([for name in var.canary_alarm_names : length(name) >= 1 && length(name) <= 255])
+    error_message = "canary_alarm_names takes at most 8 alarm names of 1 to 255 characters."
+  }
+}

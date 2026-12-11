@@ -129,3 +129,15 @@ output "dynamodb_access_policy_arns" {
   description = "ARN of the <role name>-dynamodb-access managed policy attached to each role, keyed api or worker. A role whose dynamodb_access names no table is absent."
   value       = { for role_key, policy in aws_iam_policy.dynamodb_access : role_key => policy.arn }
 }
+
+output "canary" {
+  description = "With canary_enabled, what the deploy job needs to shift the API alias through CodeDeploy instead of update-alias: application_name, deployment_group_name, deployment_config_name, function_name, alias_name and alarm_names. Null when canary_enabled is off."
+  value = var.canary_enabled ? {
+    application_name       = aws_codedeploy_app.canary[0].name
+    deployment_group_name  = aws_codedeploy_deployment_group.canary[0].deployment_group_name
+    deployment_config_name = aws_codedeploy_deployment_config.canary[0].deployment_config_name
+    function_name          = local.api_function_name
+    alias_name             = var.alias_name
+    alarm_names            = local.canary_alarm_names
+  } : null
+}

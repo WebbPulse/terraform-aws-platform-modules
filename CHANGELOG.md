@@ -7,6 +7,31 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.74.0
+
+Targets 2.74.0.
+
+### `lambda-api`: opt-in weighted canaries that roll back on alarm
+
+**No plan change** at the default (PLAT-263). `canary_enabled = true`, under `code_delivery = "ci"`
+only, creates a CodeDeploy Lambda application and deployment group for the API alias, a deployment
+config from `canary_steps` (10% for 5 minutes by default, or `linear`), a `<name>-canary` service
+role, and two CloudWatch alarms on the alias: error rate over
+`canary_alarm_thresholds.error_rate_percent` (5%) and p99 duration over `p99_duration_ms` (10 s).
+`canary_alarm_names` adds alarms of the root's own, such as the HTTP API's 5xx alarm, which a Web
+Adapter app needs because its 5xx responses are not Lambda errors. CodeDeploy rolls the alias back
+as soon as any of them fires; nothing waits on a timer to decide. CodeDeploy is free for Lambda, so
+an opted-in API costs its three alarmed metrics, about $0.30 a month.
+
+With canaries on, `deploy_policy_json` gains a `RunCanaryDeployments` statement on the canary's
+application, group and config, and the new `canary` output names them for the deploy job. The
+shared `lambda-api-deploy` workflow still moves the alias with `update-alias` until it learns to
+start a CodeDeploy deployment from that output, so turn canaries on only once it has.
+
+The `ci` alias now also ignores `routing_config`, the weights CodeDeploy sets while a deployment
+runs, so a plan in the middle of a shift does not try to undo it. That ignores an attribute every
+existing alias leaves unset, and plans no change.
+
 ## 2.73.0
 
 Targets 2.73.0.
@@ -46,37 +71,8 @@ To upgrade, replace each whole value with the attributes that carry the ordering
 
 ## 2.71.0
 
-Targets 2.71.0.
-
-### `spa-frontend`: Permissions-Policy, COOP, CORP and no Server header by default
-
-**Plan change**: an in-place update of the module's `aws_cloudfront_response_headers_policy` for
-every consumer that leaves `response_headers_policy_id` null, and nothing else (SEC-51). The first
-ZAP baseline of the Site's staging distribution (SEC-12) traced every Low finding to this policy.
-It now also sends:
-
-- `Permissions-Policy` denying `accelerometer`, `bluetooth`, `camera`, `display-capture`,
-  `geolocation`, `gyroscope`, `hid`, `idle-detection`, `magnetometer`, `microphone`, `midi`,
-  `payment`, `serial`, `usb` and `xr-spatial-tracking` to every origin (ZAP 10063).
-  `security_headers.permissions_policy.features` maps a feature to its allowlist (`self`, `*`,
-  `src` or an https origin) and wins over the default; `enabled = false` drops the header. Features
-  the products use today, such as `fullscreen`, `autoplay`, `clipboard-write` and
-  `publickey-credentials-get`, are left alone.
-- `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin` (ZAP
-  90004), tunable through `cross_origin_opener_policy` and `cross_origin_resource_policy`, or `off`.
-- No `Server` header: `remove_headers_config` strips the origin's `AmazonS3` (ZAP 10036).
-  `remove_server_header = false` keeps it.
-
-`Cross-Origin-Embedder-Policy` stays off by default, because `require-corp` blocks every
-cross-origin image, font and script that sends no CORP or CORS header; `cross_origin_embedder_policy
-= "require-corp"` or `"credentialless"` opts in. `content_security_policy.style_src_unsafe_inline`,
-true by default, keeps `style-src 'unsafe-inline'`: the Site inlines its CSS as `<style>` at
-prerender, Standupless renders `<style>` and KaTeX `style` attributes, and CarModPicker's Radix
-and sonner components inject `<style>` elements. Portfolio, Flagvane, Watchlamp and Spanwake inject
-none and can set it to false.
-
-No consumer opens a cross-origin popup that needs its opener, and none loads another product's
-frontend files cross-origin, so the defaults need no override to keep working.
+`spa-frontend`: the default response headers policy adds Permissions-Policy, COOP and CORP and drops
+the `Server` header (SEC-51). Plan change: an in-place update of the module's response headers policy.
 
 ## 2.70.0
 

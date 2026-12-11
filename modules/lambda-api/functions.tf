@@ -182,7 +182,7 @@ resource "aws_lambda_alias" "ci_managed" {
   function_version = aws_lambda_function.ci_managed[each.value.function_key].version
 
   lifecycle {
-    ignore_changes = [function_version]
+    ignore_changes = [function_version, routing_config]
   }
 }
 

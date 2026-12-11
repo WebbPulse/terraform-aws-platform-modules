@@ -285,8 +285,48 @@ locals {
           Resource = "arn:${local.artifact_partition}:s3:::${local.artifact.s3_bucket}/${local.deploy_artifact_s3_prefix == "" ? "" : "${local.deploy_artifact_s3_prefix}/"}*"
         },
       ],
+      local.canary_deploy_statements,
     )
   })
+
+  canary_application_name       = local.api_function_name
+  canary_deployment_config_name = "${local.api_function_name}-${var.canary_steps.type}-${var.canary_steps.percentage}pct-${var.canary_steps.interval_minutes}min"
+  canary_role_name              = "${var.name}-canary"
+  canary_error_alarm_name       = "${local.api_function_name}-${var.alias_name}-canary-errors"
+  canary_latency_alarm_name     = "${local.api_function_name}-${var.alias_name}-canary-p99"
+
+  canary_alarm_dimensions = {
+    FunctionName = local.api_function_name
+    Resource     = "${local.api_function_name}:${var.alias_name}"
+  }
+
+  canary_alarm_names = concat(
+    [local.canary_error_alarm_name],
+    var.canary_alarm_thresholds.p99_alarm ? [local.canary_latency_alarm_name] : [],
+    var.canary_alarm_names,
+  )
+
+  canary_arn_prefix = "arn:${data.aws_partition.current.partition}:codedeploy:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:"
+
+  canary_deploy_statements = var.canary_enabled ? [
+    {
+      Sid    = "RunCanaryDeployments"
+      Effect = "Allow"
+      Action = [
+        "codedeploy:CreateDeployment",
+        "codedeploy:GetDeployment",
+        "codedeploy:StopDeployment",
+        "codedeploy:GetDeploymentConfig",
+        "codedeploy:RegisterApplicationRevision",
+        "codedeploy:GetApplicationRevision",
+      ]
+      Resource = [
+        "${local.canary_arn_prefix}application:${local.canary_application_name}",
+        "${local.canary_arn_prefix}deploymentgroup:${local.canary_application_name}/${var.alias_name}",
+        "${local.canary_arn_prefix}deploymentconfig:${local.canary_deployment_config_name}",
+      ]
+    },
+  ] : []
 
   deploy_targets = {
     for k, f in local.functions : f.function_name => concat([var.alias_name], f.extra_aliases)
