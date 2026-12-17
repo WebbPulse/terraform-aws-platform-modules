@@ -17,11 +17,7 @@ locals {
 
   login_permission_source_arn = coalesce(var.cloudfront_distribution_arn, "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*")
 
-  invite_login_url = coalesce(var.invite_login_url, "https://${var.site_host}/")
-
-  invite_email_subject = coalesce(var.invite_email_subject, "Your access for ${var.cookie_domain}")
-  invite_email_message = coalesce(var.invite_email_message, "You have been given access to the site at ${local.invite_login_url}\n\nUsername: {username}\nTemporary password: {####}\n\nOpen the site, sign in with these, and choose a new password when prompted.")
-  invite_sms_message   = coalesce(var.invite_sms_message, "Access for ${var.cookie_domain}. Username {username}, temporary password {####}")
+  allowed_usernames = toset([for e in var.allowed_emails : lower(e)])
 
   login_origin_domain_name = trimsuffix(trimprefix(aws_lambda_function_url.login.function_url, "https://"), "/")
 

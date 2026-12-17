@@ -7,6 +7,51 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.81.0
+
+Targets 2.81.0.
+
+### `staging-access-gate`: invitations never carry a password
+
+Security fix (PLAT-597). Every gate user was created with Cognito's invitation, whose template must
+contain `{####}`, the temporary password, so every invited address received a working credential in
+plaintext email. Watchlamp staging's invitations on 2026-12-11 were the reported case.
+
+Users are now created with `message_action = "SUPPRESS"`, so Cognito sends nothing. A new confirm
+Lambda, `<name>-access-gate-confirm`, runs once per user through `aws_lambda_invocation`: it
+generates a random 64 character password inside the function, sets it as the permanent password,
+and returns only the username and what it did. The user starts `CONFIRMED` with a verified email,
+and no user password is in the plan, the state or the invocation result. On first visit the user
+chooses **Forgot your password?** on the hosted UI, enters the single-use code Cognito emails, and
+sets a password; the login Lambda is unchanged. Forgot-password needs a `CONFIRMED` user, which is
+why users are confirmed rather than left in `FORCE_CHANGE_PASSWORD`.
+
+The confirm Lambda acts only on a user in `FORCE_CHANGE_PASSWORD` and leaves any other status
+alone, so it never overwrites a password someone chose. Rejected alternatives: a `random_password`
+on `aws_cognito_user.password` stores the password in state (SEC-56), and aws provider 6.75.0 has no
+write-only password argument on `aws_cognito_user`; passwordless email OTP needs managed login
+version 2 and an SES sending identity in every consumer account.
+
+The pool no longer sets an `invite_message_template`. `invite_login_url`, `invite_email_subject`,
+`invite_email_message` and `invite_sms_message` are deprecated and ignored. They still accept
+values, including `{####}`, so no caller breaks, and a non-null value raises the
+`deprecated_invite_inputs_are_unset` check warning. Their `{username}` and `{####}` validations are
+gone.
+
+Consumer plan, for an existing gate:
+
+- `aws_cognito_user_pool.this`: **update in place**, removing the invitation template.
+- **Create**: `aws_lambda_function.confirm`, `aws_iam_role.confirm`,
+  `aws_iam_role_policy.confirm` (`cognito-idp:AdminGetUser` and `AdminSetUserPassword` on the
+  pool), `aws_cloudwatch_log_group.confirm`, and one `aws_lambda_invocation.confirm["<email>"]` per allowed address.
+- `aws_cognito_user.allowed`: **no change**; `message_action` is in `ignore_changes`.
+
+Nothing is replaced and no pool is recreated. The apply invokes the confirm Lambda once per existing
+user: a user who already set a password is untouched, and a user still in `FORCE_CHANGE_PASSWORD`
+from an emailed invitation has that temporary password replaced, so the emailed one stops working,
+and signs in through the forgot-password steps. The apply role needs `lambda:InvokeFunction` on the
+new function.
+
 ## 2.80.0
 
 Targets 2.80.0.
@@ -65,26 +110,8 @@ SEC for dismissal with its reason:
 
 ## 2.78.0
 
-Targets 2.78.0.
-
-### `lambda-api`: a new `ci` alias no longer fails the apply when a deploy publishes mid-apply
-
-**No plan change** to any resource (PLAT-547). Standupless's production apply on 2026-12-11 failed
-with `Provider produced inconsistent final plan` on a new worker alias,
-`aws_lambda_alias.ci_managed["events/teams-escalation"]`: `.function_version: was "3", but now "4"`.
-The alias took `function_version` from its function's `version`, the latest published version. With
-`publish = false` the provider plans that attribute as known, even when the function itself is being
-updated, so the plan carried `3`. The product's deploy published version 4 while the apply was
-updating the function, the provider read `4` back, and the alias's final plan no longer matched.
-`ignore_changes` on `function_version` cannot help, because it does not apply to a create.
-
-Each `ci` function now has a `data "aws_lambda_function" "ci_managed_published"` that reads its
-latest published version and depends on the functions. When a function has changes in the plan,
-Terraform defers that read to the apply, after the function is updated, so a new alias plans its
-version as unknown and takes whatever is published at that moment. When nothing changes, the read
-happens at plan time as before. Existing aliases still ignore `function_version`, so they plan no
-change. Plans now show one Lambda read per `ci` function, which needs `lambda:GetFunction` and
-`lambda:ListVersionsByFunction` on the plan role, both already in `ReadOnlyAccess`.
+`lambda-api`: a new `ci` alias reads its function's published version after the apply, so a deploy
+publishing mid-apply no longer fails it (PLAT-547). No plan change.
 
 ## 2.77.0
 

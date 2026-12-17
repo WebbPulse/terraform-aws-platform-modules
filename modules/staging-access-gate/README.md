@@ -42,7 +42,7 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `cookie_domain` | Staging apex the signed cookies and policy are scoped to | required |
 | `site_host` | Host the browser lands on after sign-in; must be under `cookie_domain` | required |
 | `additional_hosts` | Other hosts on the distribution allowed to complete the Cognito flow | `[]` |
-| `allowed_emails` | Who may sign in; each becomes an invited Cognito user | required |
+| `allowed_emails` | Who may sign in; each becomes a confirmed Cognito user with a verified email and no invitation | required |
 | `session_hours` | Signed cookie lifetime in hours, 1 to 168 | `12` |
 | `auth_path_prefix` | URI prefix routed to the login Lambda | `"/_auth/"` |
 | `api_path_prefix` | URI prefix the viewer-request function treats as API traffic | `"/api/"` |
@@ -51,12 +51,9 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `http_api_id` | HTTP API to attach the origin-verify REQUEST authorizer to | `null` |
 | `http_api_attached` | Plan time known override for whether that authorizer is created; null derives it from `http_api_id` | `null` |
 | `origin_verify_header_name` | Header CloudFront adds to API origin requests and the authorizer checks | `"x-origin-verify"` |
-| `invite_login_url` | URL placed in the Cognito invitation email | `null` |
-| `invite_email_subject` | Invitation email subject; null is `Your access for <cookie_domain>` | `null` |
-| `invite_email_message` | Invitation email body; must contain `{username}` and `{####}`; null is a neutral message linking `invite_login_url` | `null` |
-| `invite_sms_message` | Invitation SMS, at most 140 characters; must contain `{username}` and `{####}`; null names `cookie_domain` | `null` |
+| `invite_login_url`, `invite_email_subject`, `invite_email_message`, `invite_sms_message` | Deprecated and ignored since 2.81.0; no invitation is sent. A non-null value plans, with a check warning | `null` |
 | `mfa_configuration` | Cognito MFA setting: `OFF`, `OPTIONAL` or `ON`; software token (TOTP) only, never SMS | `"OPTIONAL"` |
-| `log_retention_days` | CloudWatch Logs retention for the two Lambdas; 0 never expires | `7` |
+| `log_retention_days` | CloudWatch Logs retention for the module's Lambdas; 0 never expires | `7` |
 | `identity_jwt` | Object turning on identity access token verification in the authorizer; see below | `null` |
 | `identity_jwt_route_keys` | Route keys that must present a valid token; empty means the feature is off | `[]` |
 | `identity_anonymous_path_prefixes` | Paths admitted with no gate credential and no token, matched as prefixes; null renders the issuer's `.well-known` subtree when enforcement is on | `null` |
@@ -164,6 +161,30 @@ behind a function URL exchanges the code and issues CloudFront signed cookies sc
 authorizer verifies the same cookies, or the `x-origin-verify` header, so the API host cannot be
 called around the gate. The allow-list ledger fields live at `staging_access_gate/users`.
 
+## Signing in for the first time
+
+No message the gate causes ever carries a password, and no user password is ever in Terraform
+state. Each address in `allowed_emails` is created with `message_action = "SUPPRESS"`, so Cognito
+sends no invitation. An `aws_lambda_invocation` per user then calls the module's confirm Lambda,
+`<name>-access-gate-confirm`, which generates a 64 character random password, sets it as the user's
+permanent password, and returns only the username and what it did. Nobody is shown the password and
+it is never logged or stored. The user is now `CONFIRMED` with a verified email. Tell the person
+the site URL yourself. On first visit they:
+
+1. Open the site; the gate sends them to the hosted UI sign-in page.
+2. Choose **Forgot your password?** and enter their email address.
+3. Enter the single-use code Cognito emails them and choose a password.
+4. Sign in with it; the gate issues its cookies and returns them to the site.
+
+The same steps recover a forgotten password later. Forgot-password needs a `CONFIRMED` user with a
+verified email, which is why new users are confirmed rather than left in `FORCE_CHANGE_PASSWORD`.
+
+The confirm Lambda only acts on a user in `FORCE_CHANGE_PASSWORD`; any other status is left alone,
+so it never overwrites a password someone chose. Each invocation runs once, when it is created, and
+again only if the user is recreated. Upgrading a gate creates one invocation per existing user, so a
+user still holding a temporary password from an emailed invitation has it replaced on that apply
+and then follows the steps above. Users who already set a password are unaffected.
+
 ## Gotchas
 
 - Each successful sign-in logs one JSON line, `{"message":"session issued","event":"gate_sign_in",
@@ -210,17 +231,16 @@ called around the gate. The allow-list ledger fields live at `staging_access_gat
   silent hosted UI round trip each way. The gate's other names need no scoping: `__gate_state` is
   host-only on the auth path, and the bounce marker is per-origin session storage.
 - `mfa_configuration = "ON"` requires the software token (TOTP) factor and nothing else. The pool
-  has no SMS configuration, so no SMS factor exists and the invitation SMS template never becomes
-  one. A user with no authenticator gets Cognito's `MFA_SETUP` step in the hosted UI at their next
+  has no SMS configuration, so no SMS factor exists. A user with no authenticator gets Cognito's `MFA_SETUP` step in the hosted UI at their next
   sign-in, after any forced password change, and scans a QR code there, so switching an existing
   pool to `ON` prompts enrollment instead of locking anyone out. A session already signed into the
   CloudFront cookies is not cut short: the requirement lands when that session expires after
   `session_hours` or the user signs out. Identity tokens and API keys admitted through
   `identity_jwt` never touch the pool and are unaffected. Passkeys are not offered: they need
   managed login version 2 and choice-based sign-in, and the pool stays on password plus TOTP.
-- The invitation copy defaults are neutral and name `cookie_domain`; they do not say staging, so
-  one module serves a production gate as well. Overrides must keep `{username}` and `{####}`, which
-  Cognito substitutes, and an SMS must fit 140 characters.
+- The pool sets no invitation template. Cognito requires `{####}`, the temporary password, in any
+  invitation template, so there is no invitation that can leave out the password; the module sends
+  none. Removing the template is an in-place update of the pool.
 - Leave `cloudfront_distribution_arn` null when the distribution that consumes these outputs is the
   one fronting the login Lambda; referencing it there is a dependency cycle.
 - Setting `identity_jwt` alone enforces nothing. A route key must also appear in

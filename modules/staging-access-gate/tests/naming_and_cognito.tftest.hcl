@@ -162,7 +162,7 @@ run "the_user_pool_is_invite_only_and_cannot_be_signed_up_to" {
 
   assert {
     condition     = aws_cognito_user_pool.this.password_policy[0].minimum_length >= 12
-    error_message = "A twelve character minimum is the floor here: these accounts are handed out by email invitation and are the only thing standing between the public internet and an unreleased site."
+    error_message = "A twelve character minimum is the floor here: these accounts are the only thing standing between the public internet and an unreleased site."
   }
 
   assert {
@@ -268,118 +268,117 @@ run "the_callback_and_logout_urls_cover_every_host_the_distribution_serves" {
   }
 }
 
-run "the_invite_email_points_at_the_site_rather_than_the_hosted_ui" {
+run "no_invite_template_carries_the_temporary_password_placeholder" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message, "https://www.staging.example.com/")
-    error_message = "invite_login_url defaults to https://<site_host>/ so an invited user lands on the site and is carried through Cognito by the gate, rather than on a hosted UI page that redirects nowhere useful."
+    condition     = length(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template) == 0
+    error_message = "The pool must set no invitation template. Cognito requires {####} in one, and {####} is the temporary password, so any invitation template is a password sent in plaintext email (PLAT-597)."
   }
 
   assert {
-    condition     = strcontains(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_subject, "staging.example.com")
-    error_message = "The subject must name the domain: a person with access to several staging environments needs to tell the invitations apart."
+    condition = alltrue(flatten([
+      for t in aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template : [
+        for m in [t.email_subject, t.email_message, t.sms_message] : !strcontains(coalesce(m, ""), "{####}")
+      ]
+    ]))
+    error_message = "No invitation template may contain the {####} temporary password placeholder (PLAT-597)."
   }
 }
 
-run "an_explicit_invite_login_url_replaces_the_derived_one" {
+run "every_user_is_created_without_an_invitation" {
   command = plan
 
   variables {
-    invite_login_url = "https://www.staging.example.com/welcome"
+    allowed_emails = ["owner@example.com", "second@example.com"]
   }
 
   assert {
-    condition     = strcontains(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message, "https://www.staging.example.com/welcome")
-    error_message = "invite_login_url must win over the derived default, since a site whose entry point is not the bare root needs the invitation to point there."
+    condition     = alltrue([for u in aws_cognito_user.allowed : u.message_action == "SUPPRESS"])
+    error_message = "Every gate user must be created with message_action SUPPRESS so Cognito never sends its default invitation, which carries the temporary password in plaintext (PLAT-597)."
+  }
+
+  assert {
+    condition     = alltrue([for u in aws_cognito_user.allowed : u.temporary_password == null])
+    error_message = "No user may be given a temporary password: a temporary password leaves the user in FORCE_CHANGE_PASSWORD, where the forgot-password code flow is refused."
   }
 }
 
-run "the_default_invite_copy_names_the_domain_without_calling_it_staging" {
+run "no_user_password_is_planned_or_stored" {
   command = plan
 
   variables {
-    cookie_domain = "app.example.com"
-    site_host     = "app.example.com"
+    allowed_emails = ["Owner@Example.com", "second@example.com"]
   }
 
   assert {
-    condition     = aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_subject == "Your access for app.example.com"
-    error_message = "The default subject must be neutral, \"Your access for <cookie_domain>\", so a production gate does not invite people to a staging site."
+    condition     = alltrue([for u in aws_cognito_user.allowed : u.password == null && u.temporary_password == null])
+    error_message = "No gate user may carry a password or temporary password in the plan: either one is written to Terraform state (PLAT-597, SEC-56)."
   }
 
   assert {
-    condition     = aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].sms_message == "Access for app.example.com. Username {username}, temporary password {####}"
-    error_message = "The default SMS must be neutral and keep both Cognito placeholders."
+    condition     = toset(keys(aws_lambda_invocation.confirm)) == toset(keys(aws_cognito_user.allowed)) && toset(keys(aws_lambda_invocation.confirm)) == toset(["owner@example.com", "second@example.com"])
+    error_message = "Each user needs one confirm invocation keyed on the folded address. It moves the user to CONFIRMED, which the forgot-password code flow requires, with a password generated inside the Lambda."
   }
 
   assert {
-    condition     = startswith(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message, "You have been given access to the site at https://app.example.com/\n")
-    error_message = "The default email body must name the site at invite_login_url without calling it staging."
+    condition     = alltrue([for i in aws_lambda_invocation.confirm : i.function_name == "example-staging-access-gate-confirm"])
+    error_message = "Every confirm invocation must call the module's own confirm Lambda."
   }
 
   assert {
-    condition = alltrue([
-      for m in [
-        aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_subject,
-        aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message,
-        aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].sms_message,
-      ] : !strcontains(lower(m), "staging")
-    ])
-    error_message = "No default invite copy may say staging: the same module gates production."
+    condition     = length(aws_lambda_function.confirm.environment) == 0
+    error_message = "The confirm Lambda takes no environment, so no secret can be configured into it."
+  }
+
+  assert {
+    condition     = aws_cognito_user.allowed["owner@example.com"].attributes["email_verified"] == "true"
+    error_message = "The email must be verified, because the forgot-password code that sets the first real password is only delivered to a verified address."
   }
 }
 
-run "explicit_invite_copy_replaces_the_defaults" {
+run "first_sign_in_recovers_through_the_verified_email" {
+  command = plan
+
+  assert {
+    condition     = one(aws_cognito_user_pool.this.account_recovery_setting[0].recovery_mechanism).name == "verified_email"
+    error_message = "Account recovery must go to the verified email: it is how a new user sets the first password, with a single-use code Cognito emails on request from the hosted UI."
+  }
+}
+
+run "legacy_invite_inputs_still_plan_but_never_reach_the_pool" {
   command = plan
 
   variables {
+    invite_login_url     = "https://www.staging.example.com/welcome"
     invite_email_subject = "Welcome to Example"
     invite_email_message = "Sign in at https://www.staging.example.com/ as {username} with {####}."
     invite_sms_message   = "Example: {username} / {####}"
   }
 
-  assert {
-    condition     = aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_subject == "Welcome to Example"
-    error_message = "invite_email_subject must replace the default subject."
-  }
+  expect_failures = [check.deprecated_invite_inputs_are_unset]
 
   assert {
-    condition     = aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].email_message == "Sign in at https://www.staging.example.com/ as {username} with {####}."
-    error_message = "invite_email_message must replace the default body verbatim."
-  }
-
-  assert {
-    condition     = aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template[0].sms_message == "Example: {username} / {####}"
-    error_message = "invite_sms_message must replace the default SMS verbatim."
+    condition     = length(aws_cognito_user_pool.this.admin_create_user_config[0].invite_message_template) == 0
+    error_message = "A caller that still passes invitation copy, {####} included, must plan without error and must not get an invitation template: the inputs are deprecated and ignored."
   }
 }
 
-run "an_invite_email_without_the_password_placeholder_is_rejected" {
+run "a_non_https_invite_login_url_is_rejected" {
   command = plan
 
   variables {
-    invite_email_message = "Sign in as {username}."
+    invite_login_url = "http://www.staging.example.com/"
   }
 
-  expect_failures = [var.invite_email_message]
-}
-
-run "an_invite_sms_without_the_username_placeholder_is_rejected" {
-  command = plan
-
-  variables {
-    invite_sms_message = "Temporary password {####}"
-  }
-
-  expect_failures = [var.invite_sms_message]
+  expect_failures = [var.invite_login_url]
 }
 
 run "an_invite_sms_over_140_characters_is_rejected" {
   command = plan
 
   variables {
-    invite_sms_message = "${join("", [for i in range(130) : "x"])} {username} {####}"
+    invite_sms_message = join("", [for i in range(141) : "x"])
   }
 
   expect_failures = [var.invite_sms_message]
