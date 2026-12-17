@@ -42,8 +42,9 @@ async function gateTests(gate, ev, policyCookie) {
 
 /** Login Lambda: a foreign set is expired on every parent domain, and only then. */
 async function loginTests(login, mk) {
-  const own = ['CloudFront-Policy=p', 'CloudFront-Signature=s', 'CloudFront-Key-Pair-Id=KPUB1'];
-  const foreign = ['CloudFront-Policy=fp', 'CloudFront-Signature=fs', 'CloudFront-Key-Pair-Id=KPARENT'];
+  const own = ['CloudFront-Policy=p', 'CloudFront-Signature=s', 'CloudFront-Key-Pair-Id=KPUB1', 'CloudFront-Hash-Algorithm=SHA256'];
+  const foreign = ['CloudFront-Policy=fp', 'CloudFront-Signature=fs', 'CloudFront-Key-Pair-Id=KPARENT', 'CloudFront-Hash-Algorithm=SHA256'];
+  const names = ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id', 'CloudFront-Hash-Algorithm'];
 
   let r = await login.handler(mk('/_auth/login', { next: '/' }));
   assert.strictEqual(r.cookies.length, 1, 'no foreign cookies, no eviction');
@@ -52,17 +53,19 @@ async function loginTests(login, mk) {
 
   r = await login.handler(mk('/_auth/login', { next: '/' }, foreign));
   assert(r.cookies[0].startsWith('__gate_state='), 'the state cookie stays first');
-  for (const name of ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id']) {
+  for (const name of names) {
     assert.strictEqual(clears(r.cookies, name, 'example.com').length, 1, `${name} is expired on the parent domain`);
     assert.strictEqual(clears(r.cookies, name, 'staging.example.com').length, 0, `${name} is not expired on this gate's own domain`);
   }
-  assert.strictEqual(r.cookies.length, 4);
+  assert.strictEqual(r.cookies.length, 5);
   assert(r.cookies.slice(1).every((c) => c.includes('Path=/;') && c.includes('Secure') && c.includes('HttpOnly')), 'the eviction matches the path the parent set');
 
   r = await login.handler(mk('/_auth/login', { next: '/' }, [...own, ...foreign]));
-  assert.strictEqual(r.cookies.length, 4, 'two sets are a collision even when one is ours');
+  assert.strictEqual(r.cookies.length, 5, 'two sets are a collision even when one is ours');
   r = await login.handler(mk('/_auth/login', { next: '/' }, [...own, 'CloudFront-Policy=stale']));
-  assert.strictEqual(r.cookies.length, 4, 'a second value of any of the three names is a collision');
+  assert.strictEqual(r.cookies.length, 5, 'a second value of any session cookie name is a collision');
+  r = await login.handler(mk('/_auth/login', { next: '/' }, [...own, 'CloudFront-Hash-Algorithm=SHA1']));
+  assert.strictEqual(r.cookies.length, 5, 'a second algorithm value is a collision');
 
   const saved = process.env.COOKIE_DOMAIN;
   process.env.COOKIE_DOMAIN = 'staging.app.example.com';
@@ -70,7 +73,7 @@ async function loginTests(login, mk) {
   process.env.COOKIE_DOMAIN = saved;
   assert.strictEqual(clears(r.cookies, 'CloudFront-Key-Pair-Id', 'app.example.com').length, 1, 'the nearest parent is covered');
   assert.strictEqual(clears(r.cookies, 'CloudFront-Key-Pair-Id', 'example.com').length, 1, 'every parent above it is covered');
-  assert.strictEqual(r.cookies.length, 7, 'two parents, three names each, plus the state cookie');
+  assert.strictEqual(r.cookies.length, 9, 'two parents, four names each, plus the state cookie');
   assert(!r.cookies.some((c) => c.includes('Domain=com;')), 'a single label domain is never targeted');
 
   r = await login.handler(mk('/_auth/login', { next: '/next' }, foreign));
@@ -82,7 +85,8 @@ async function loginTests(login, mk) {
   assert.strictEqual(r.statusCode, 302);
   assert.strictEqual(clears(r.cookies, 'CloudFront-Signature', 'example.com').length, 1, 'the callback evicts a foreign set too');
   const issued = r.cookies.filter((c) => c.includes('Domain=staging.example.com') && !c.includes('Max-Age=0'));
-  assert.strictEqual(issued.length, 3, 'the callback still issues this gate\'s set');
+  assert.strictEqual(issued.length, 4, 'the callback still issues this gate\'s set');
+  assert(issued.some((c) => c.startsWith('CloudFront-Hash-Algorithm=SHA256;')), 'the issued set names SHA256');
   const lastEviction = r.cookies.map((c) => c.includes('Max-Age=0') && c.includes('Domain=example.com;')).lastIndexOf(true);
   const firstIssued = r.cookies.indexOf(issued[0]);
   assert(lastEviction < firstIssued, 'evictions come before the new set');
@@ -99,6 +103,12 @@ async function authorizerTests(auth, gateCookies, signPolicy) {
   const cfsafe = (b) => b.toString('base64').replace(/\+/g, '-').replace(/=/g, '_').replace(/\//g, '~');
   const parent = [
     `CloudFront-Policy=${cfsafe(Buffer.from(parentPolicy))}`,
+    `CloudFront-Signature=${cfsafe(crypto.createSign('RSA-SHA256').update(parentPolicy).sign(parentKey))}`,
+    'CloudFront-Key-Pair-Id=KPARENT',
+    'CloudFront-Hash-Algorithm=SHA256',
+  ];
+  const legacyParent = [
+    `CloudFront-Policy=${cfsafe(Buffer.from(parentPolicy))}`,
     `CloudFront-Signature=${cfsafe(crypto.createSign('RSA-SHA1').update(parentPolicy).sign(parentKey))}`,
     'CloudFront-Key-Pair-Id=KPARENT',
   ];
@@ -107,7 +117,8 @@ async function authorizerTests(auth, gateCookies, signPolicy) {
 
   assert.deepStrictEqual(await auth.handler(req([...parent, ...good])), { isAuthorized: true }, 'parent set first, own set second');
   assert.deepStrictEqual(await auth.handler(req([...good, ...parent])), { isAuthorized: true }, 'own set first, parent set second');
-  assert.deepStrictEqual(await auth.handler(req([parent[0], good[0], parent[1], good[1], parent[2], good[2]])), { isAuthorized: true }, 'interleaved sets');
+  assert.deepStrictEqual(await auth.handler(req([parent[0], good[0], parent[1], good[1], parent[2], good[2], parent[3], good[3]])), { isAuthorized: true }, 'interleaved sets');
+  assert.deepStrictEqual(await auth.handler(req([...legacyParent, ...good])), { isAuthorized: true }, 'a SHA1 parent set without the algorithm cookie beside an own SHA256 set');
   assert.deepStrictEqual(await auth.handler(reqHeader([...parent, ...good])), { isAuthorized: true }, 'both sets in a raw cookie header');
   assert.deepStrictEqual(await auth.handler(req(parent)), { isAuthorized: false }, 'the parent set alone is refused');
   assert.deepStrictEqual(await auth.handler(req([parent[0], parent[1], good[2]])), { isAuthorized: false }, 'this key pair id beside a foreign policy and signature is refused');

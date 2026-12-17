@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.89.0
+
+Targets 2.89.0.
+
+### `staging-access-gate`: sign session cookies with SHA256 and verify both algorithms
+
+**No plan change** to any input, output or resource argument for existing callers (PLAT-556). The
+login and authorizer Lambda packages change, so both functions update their code in place; the
+CloudFront public key, key group and viewer-request function do not change. The login Lambda now
+signs the policy with RSA-SHA256 and sets a fourth cookie, `CloudFront-Hash-Algorithm=SHA256`, with
+the same domain or host scope, path, Secure, HttpOnly, SameSite and lifetime as the other three, and
+logout and the parent-domain eviction expire it with them. The HTTP API authorizer reads
+`CloudFront-Hash-Algorithm`: absent means RSA-SHA1, as it does to CloudFront, `SHA256` means
+RSA-SHA256, and any other value is refused. Cookies minted with SHA1, such as the webbpulse-python
+e2e fixture's today, keep working, so consumers bump and apply first, and webbpulse-python then
+moves its fixture to SHA256.
+
 ## 2.88.0
 
 Targets 2.88.0.
@@ -53,33 +70,10 @@ sign-in, since CloudFront refuses a request that carries two sets. New outputs `
 
 ## 2.86.0
 
-Targets 2.86.0.
-
-### `stripe-billing`: set `adjustable_quantity` on portal plan-switching products
-
-**Plan change** for callers with plan switching on (PLAT-520). A new
-`portal.plan_switching.adjustable_quantity` input, `{ enabled, minimum, maximum }`, is sent on every
-product in `plan_switching.products`, and defaults to `{ enabled = false }`. Before this release the
-module sent no `adjustable_quantity`, so the provider kept whatever the portal already had. That hid
-a wrong live value: Standupless imported a portal with `adjustable_quantity.enabled = true` on both
-products, letting customers change a seat count that syncs from workspace membership (STUP-956).
-
-Upgrading, a caller with `plan_switching.enabled = true` plans an in-place update of
-`stripe_billing_portal_configuration.this` that turns quantity adjustment off on every listed
-product, unless it already was. A caller that wants customers to set their own quantity passes
-`adjustable_quantity = { enabled = true }`, with an optional whole-number `minimum` and `maximum`.
-The module refuses a negative or fractional bound, or a `minimum` above the `maximum`. Callers
-without a portal, or with plan switching off, see no plan change.
-
-### `stripe-billing`: the Terraform key lives in an SSM SecureString
-
-**No plan change**; README only (PLAT-431). The module README now names one supported place for
-the Terraform restricted key: an SSM SecureString at `/<product>/stripe/terraform-api-key`, read
-by the `stripe` provider through `ephemeral "aws_ssm_parameter"`. It is the only option a
-control-plane speculative PR plan can read with no Platform change. A sensitive workspace variable
-still works but puts the key in the setter's state, and a Secrets Manager secret fails the plan
-unless WebbPulse-Platform adds it to the workspace's `plan_secret_arns`. The README also shows how
-to gate an environment with `count` on the module call, since the module has no `enabled` input.
+`stripe-billing`: a new `portal.plan_switching.adjustable_quantity` input, default
+`{ enabled = false }`, is sent on every plan-switching product, and the README names an SSM
+SecureString as the home of the Terraform key (PLAT-520, PLAT-431). Plan change for callers with
+plan switching on.
 
 ## 2.85.0
 

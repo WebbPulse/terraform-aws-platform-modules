@@ -123,14 +123,17 @@ function ev(uri, opts={}) {
   assert(capturedBody.includes('redirect_uri=https%3A%2F%2Fwww.staging.example.com%2F_auth%2Fcallback'));
   const set = Object.fromEntries(r.cookies.map(c => [c.split('=')[0], c]));
   assert(set['__gate_state'].includes('Max-Age=0'));
-  for (const n of ['CloudFront-Policy','CloudFront-Signature','CloudFront-Key-Pair-Id']) {
-    assert(set[n].includes('Domain=staging.example.com') && set[n].includes('HttpOnly') && set[n].includes('Max-Age=3600'), n);
+  for (const n of ['CloudFront-Policy','CloudFront-Signature','CloudFront-Key-Pair-Id','CloudFront-Hash-Algorithm']) {
+    assert(set[n].includes('Domain=staging.example.com') && set[n].includes('Path=/;') && set[n].includes('Secure') && set[n].includes('HttpOnly') && set[n].includes('SameSite=Lax') && set[n].includes('Max-Age=3600'), n);
   }
+  assert.strictEqual(set['CloudFront-Hash-Algorithm'].split(';')[0], 'CloudFront-Hash-Algorithm=SHA256', 'login sets the fourth cookie naming SHA256');
+  assert.strictEqual(r.cookies.filter((c) => c.startsWith('CloudFront-')).length, 4, 'login issues four session cookies');
   const unsafe = (v) => v.replace(/-/g,'+').replace(/_/g,'=').replace(/~/g,'/');
   const policyB64 = set['CloudFront-Policy'].split(';')[0].split('=').slice(1).join('=');
   const policy = Buffer.from(unsafe(policyB64), 'base64').toString();
   const sig = Buffer.from(unsafe(set['CloudFront-Signature'].split(';')[0].slice('CloudFront-Signature='.length)), 'base64');
-  assert(crypto.createVerify('RSA-SHA1').update(policy).verify(pub, sig), 'signature verifies');
+  assert(crypto.createVerify('RSA-SHA256').update(policy).verify(pub, sig), 'signature verifies with SHA256');
+  assert(!crypto.createVerify('RSA-SHA1').update(policy).verify(pub, sig), 'the signature is not SHA1');
   const pj = JSON.parse(policy);
   assert.strictEqual(pj.Statement[0].Resource, 'https://*staging.example.com/*');
   assert(!policy.includes(' '), 'policy compact');
@@ -143,7 +146,7 @@ function ev(uri, opts={}) {
   r = await login.handler(mk('/_auth/callback', {code:'c', state: st2}, [sc2]));
   assert.strictEqual(r.statusCode, 401, 'a refusal is 401 so the distribution does not swap it for the 403 page');
   assert(r.body.includes('Not allowed'));
-  r = await login.handler(mk('/_auth/logout')); assert.strictEqual(r.statusCode, 302); assert(r.headers.location.includes('/logout?client_id=cid&logout_uri=https%3A%2F%2Fwww.staging.example.com%2F_auth%2Flogged-out')); assert.strictEqual(r.cookies.length, 3);
+  r = await login.handler(mk('/_auth/logout')); assert.strictEqual(r.statusCode, 302); assert(r.headers.location.includes('/logout?client_id=cid&logout_uri=https%3A%2F%2Fwww.staging.example.com%2F_auth%2Flogged-out')); assert.strictEqual(r.cookies.length, 4);
   r = await login.handler(mk('/_auth/logged-out')); assert.strictEqual(r.statusCode, 200);
   r = await login.handler(mk('/_auth/nope')); assert.strictEqual(r.statusCode, 404);
   await require('./session_required.js')(login, mk);
@@ -157,17 +160,19 @@ function ev(uri, opts={}) {
   const akey = crypto.generateKeyPairSync('rsa', {modulusLength: 2048});
   const apriv = akey.privateKey.export({type:'pkcs1', format:'pem'});
   const apub = akey.publicKey.export({type:'spki', format:'pem'});
-  const signPolicy = (exp, resource='https://*staging.example.com/*') => {
+  const signPolicy = (exp, resource='https://*staging.example.com/*', algorithm='SHA256') => {
     const policy = JSON.stringify({Statement:[{Resource: resource, Condition:{DateLessThan:{'AWS:EpochTime': exp}}}]});
     return {
       policy: cfsafe(Buffer.from(policy, 'utf8')),
-      signature: cfsafe(crypto.createSign('RSA-SHA1').update(policy, 'utf8').sign(apriv)),
+      signature: cfsafe(crypto.createSign(`RSA-${algorithm}`).update(policy, 'utf8').sign(apriv)),
+      hashAlgorithm: algorithm === 'SHA1' ? undefined : algorithm,
     };
   };
   const gateCookies = (signed, kid='KPUB1') => [
     `CloudFront-Policy=${signed.policy}`,
     `CloudFront-Signature=${signed.signature}`,
     `CloudFront-Key-Pair-Id=${kid}`,
+    ...(signed.hashAlgorithm === undefined ? [] : [`CloudFront-Hash-Algorithm=${signed.hashAlgorithm}`]),
   ];
   const areq = (opts={}) => ({
     requestContext: {http: {method: opts.method || 'GET'}},
@@ -193,6 +198,18 @@ function ev(uri, opts={}) {
   assert.deepStrictEqual(await auth.handler(areq({headers:{cookie: gateCookies(good).join('; ')}})), {isAuthorized:true}, 'valid cookie header allowed');
   assert.deepStrictEqual(await auth.handler(areq({headers:{'x-origin-verify':'nope'}, cookies: gateCookies(good)})), {isAuthorized:true}, 'cookies win over a bad header');
 
+  const sha1 = signPolicy(live2, undefined, 'SHA1');
+  assert(!gateCookies(sha1).some((c) => c.startsWith('CloudFront-Hash-Algorithm=')), 'a SHA1 set carries no algorithm cookie');
+  assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(sha1)})), {isAuthorized:true}, 'SHA1 cookies with no algorithm cookie allowed');
+  assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies({...sha1, hashAlgorithm: 'SHA1'})})), {isAuthorized:true}, 'SHA1 cookies with an explicit SHA1 algorithm cookie allowed');
+  assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(good)})), {isAuthorized:true}, 'SHA256 cookies with the algorithm cookie allowed');
+  assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies({...sha1, hashAlgorithm: 'SHA256'})})), {isAuthorized:false}, 'a SHA1 signature under the SHA256 algorithm cookie denied');
+  assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies({...good, hashAlgorithm: undefined})})), {isAuthorized:false}, 'a SHA256 signature with no algorithm cookie denied');
+  for (const unknown of ['SHA512', 'sha256', 'MD5', '']) {
+    assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies({...good, hashAlgorithm: unknown})})), {isAuthorized:false}, `an unknown algorithm value ${JSON.stringify(unknown)} denied`);
+  }
+  assert.deepStrictEqual(await auth.handler(areq({cookies: [...gateCookies(good), 'CloudFront-Hash-Algorithm=SHA512']})), {isAuthorized:false}, 'an unknown algorithm beside SHA256 denied');
+
   const stale = signPolicy(Math.floor(Date.now()/1000)-5);
   assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(stale)})), {isAuthorized:false}, 'expired policy denied');
 
@@ -202,7 +219,7 @@ function ev(uri, opts={}) {
   assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(tampered)})), {isAuthorized:false}, 'tampered signature denied');
   const other = crypto.generateKeyPairSync('rsa', {modulusLength: 2048});
   const otherPolicy = JSON.stringify({Statement:[{Resource:'https://*staging.example.com/*',Condition:{DateLessThan:{'AWS:EpochTime': live2}}}]});
-  const forged = {policy: cfsafe(Buffer.from(otherPolicy)), signature: cfsafe(crypto.createSign('RSA-SHA1').update(otherPolicy).sign(other.privateKey.export({type:'pkcs1', format:'pem'})))};
+  const forged = {policy: cfsafe(Buffer.from(otherPolicy)), signature: cfsafe(crypto.createSign('RSA-SHA256').update(otherPolicy).sign(other.privateKey.export({type:'pkcs1', format:'pem'}))), hashAlgorithm: 'SHA256'};
   assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(forged)})), {isAuthorized:false}, 'foreign key denied');
 
   const wrongResource = signPolicy(live2, 'https://*staging.evil.com/*');
@@ -226,7 +243,13 @@ function ev(uri, opts={}) {
     `CloudFront-Policy=${policyB64}`,
     set['CloudFront-Signature'].split(';')[0],
     'CloudFront-Key-Pair-Id=KPUB1',
+    set['CloudFront-Hash-Algorithm'].split(';')[0],
   ]})), {isAuthorized:true}, 'login lambda cookies accepted by the authorizer');
+  assert.deepStrictEqual(await auth2.handler(areq({cookies: [
+    `CloudFront-Policy=${policyB64}`,
+    set['CloudFront-Signature'].split(';')[0],
+    'CloudFront-Key-Pair-Id=KPUB1',
+  ]})), {isAuthorized:false}, 'login lambda cookies without the algorithm cookie are verified as SHA1 and denied');
 
   const broken = loadAuthorizerWithoutConfig();
   assert.deepStrictEqual(await broken.handler(areq({cookies: gateCookies(good)})), {isAuthorized:false}, 'a package with no config file refuses signed cookies');
