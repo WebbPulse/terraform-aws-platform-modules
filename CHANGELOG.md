@@ -7,6 +7,35 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.84.0
+
+Targets 2.84.0.
+
+### `http-api`: routes retarget before an integration is destroyed
+
+**No plan change** for existing callers (PLAT-507). Moving routes onto a new integration and
+removing the old one in a single apply used to delete the old invoke permissions first, then fail
+`DeleteIntegration` with `409 ConflictException ... referenced by the following Routes` before any
+route was updated, leaving every route on an integration with no permission. CarModPicker staging
+returned 500 on 48 routes this way on 2026-12-10 during the Lambda monolith consolidation.
+Terraform had no edge between deleting an orphaned integration and updating the routes that named
+it, so the order was a race.
+
+`aws_apigatewayv2_integration.this` and `aws_lambda_permission.this` are now
+`create_before_destroy`, and both route resources depend on the permissions. The apply creates the
+new integration and permission, retargets the routes, and only then deletes the old permissions
+and integrations. Every in-place permission replacement, such as a changed
+`lambda_permission_statement_id` or `lambda_qualifier`, now also creates the new grant before
+deleting the old one instead of leaving a moment with none.
+
+Two limits, both in the module README under "Moving routes onto a new integration". The route to
+permission ordering comes from dependencies recorded in state, which the first apply on 2.84.0
+writes even with no resource change, so take the bump in its own apply before the first move.
+And a replacement permission must not share a `statement_id` with the one it replaces on the same
+function and qualifier, or the create fails with `ResourceConflictException` before any route
+moves; renaming the default integration's key on the same function is the common case, fixed by
+pinning a different `lambda_permission_statement_id` on the new entry.
+
 ## 2.83.0
 
 Targets 2.83.0. **Breaking**: needs Terraform 1.11 or later, and the first apply rotates the gate's
@@ -114,48 +143,9 @@ module README says how to forget it first when another stack writes into it.
 
 ## 2.81.0
 
-Targets 2.81.0.
-
-### `staging-access-gate`: invitations never carry a password
-
-Security fix (PLAT-597). Every gate user was created with Cognito's invitation, whose template must
-contain `{####}`, the temporary password, so every invited address received a working credential in
-plaintext email. Watchlamp staging's invitations on 2026-12-11 were the reported case.
-
-Users are now created with `message_action = "SUPPRESS"`, so Cognito sends nothing. A new confirm
-Lambda, `<name>-access-gate-confirm`, runs once per user through `aws_lambda_invocation`: it
-generates a random 64 character password inside the function, sets it as the permanent password,
-and returns only the username and what it did. The user starts `CONFIRMED` with a verified email,
-and no user password is in the plan, the state or the invocation result. On first visit the user
-chooses **Forgot your password?** on the hosted UI, enters the single-use code Cognito emails, and
-sets a password; the login Lambda is unchanged. Forgot-password needs a `CONFIRMED` user, which is
-why users are confirmed rather than left in `FORCE_CHANGE_PASSWORD`.
-
-The confirm Lambda acts only on a user in `FORCE_CHANGE_PASSWORD` and leaves any other status
-alone, so it never overwrites a password someone chose. Rejected alternatives: a `random_password`
-on `aws_cognito_user.password` stores the password in state (SEC-56), and aws provider 6.75.0 has no
-write-only password argument on `aws_cognito_user`; passwordless email OTP needs managed login
-version 2 and an SES sending identity in every consumer account.
-
-The pool no longer sets an `invite_message_template`. `invite_login_url`, `invite_email_subject`,
-`invite_email_message` and `invite_sms_message` are deprecated and ignored. They still accept
-values, including `{####}`, so no caller breaks, and a non-null value raises the
-`deprecated_invite_inputs_are_unset` check warning. Their `{username}` and `{####}` validations are
-gone.
-
-Consumer plan, for an existing gate:
-
-- `aws_cognito_user_pool.this`: **update in place**, removing the invitation template.
-- **Create**: `aws_lambda_function.confirm`, `aws_iam_role.confirm`,
-  `aws_iam_role_policy.confirm` (`cognito-idp:AdminGetUser` and `AdminSetUserPassword` on the
-  pool), `aws_cloudwatch_log_group.confirm`, and one `aws_lambda_invocation.confirm["<email>"]` per allowed address.
-- `aws_cognito_user.allowed`: **no change**; `message_action` is in `ignore_changes`.
-
-Nothing is replaced and no pool is recreated. The apply invokes the confirm Lambda once per existing
-user: a user who already set a password is untouched, and a user still in `FORCE_CHANGE_PASSWORD`
-from an emailed invitation has that temporary password replaced, so the emailed one stops working,
-and signs in through the forgot-password steps. The apply role needs `lambda:InvokeFunction` on the
-new function.
+`staging-access-gate`: invitations never carry a password; users are created suppressed and a
+confirm Lambda sets a random permanent password, so first sign-in goes through forgot-password
+(PLAT-597). Pool update in place plus the confirm Lambda and its invocations.
 
 ## 2.80.0
 
