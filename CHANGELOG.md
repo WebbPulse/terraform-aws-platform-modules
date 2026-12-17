@@ -7,6 +7,27 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.82.0
+
+Targets 2.82.0.
+
+### `tenant-foundation`: opt out of the Stripe webhook parameter and policy
+
+**No plan change** for existing callers (PLAT-584). A new `stripe_webhook_enabled` input, default
+`true`, decides whether the module creates the Stripe webhook signing secret parameter, its reader
+policy and the policy attachments. Flagvane uses the module only for its pooled tenant key and keeps
+its Stripe secrets under a different product key, and Waxtrail has no Stripe at all, yet both got an
+orphan parameter and an unattached policy. With `false` none of the three are created, and the
+`stripe_webhook_*` outputs, `stripe_webhook_url` included, are null rather than an error.
+`service_role_names` must then be empty and `stripe_webhook_secret_parameter_name` null; both are
+refused otherwise, so a caller cannot ask for an attachment that silently never happens.
+
+The parameter and the policy now carry `count`, so their addresses gain `[0]`. The module ships
+`moved` blocks for both, so a caller at the default plans two moves and 0 to add, change or destroy:
+no replacement and no attribute change. The attachments already had `count` and keep their
+addresses. Switching an existing stack to `false` destroys the parameter and the secret in it; the
+module README says how to forget it first when another stack writes into it.
+
 ## 2.81.0
 
 Targets 2.81.0.
@@ -80,33 +101,9 @@ plan that refreshes a managed version still needs `GetSecretValue` on that secre
 
 ## 2.79.0
 
-Targets 2.79.0.
-
-### Code scanning findings resolved
-
-**No plan change** (PLAT-553). No module or example changes, so there is no in-place update or
-replacement for any consumer. The only code change is in the `staging-access-gate` Node tests: the
-patterns that pull inline `<script>` and `<style>` bodies out of the gate's own pages now accept
-attributes, any case and whitespace before the closing `>`, which clears the two CodeQL
-`js/bad-tag-filter` findings and makes the CSP hash check count every inline block rather than only
-the exact lowercase form.
-
-Every other open finding is a deliberate default that an existing test already pins, and goes to
-SEC for dismissal with its reason:
-
-- X-Ray tracing stays off where a function has no `tracing_mode` input, and `lambda-api` keeps it
-  opt-in: tracing runs on OTel to Spanwake and X-Ray bills past its free tier. `lambda-function`
-  already defaults to `Active`.
-- `identity` signing keys are asymmetric, which KMS cannot rotate automatically; its MFA key and the
-  `s3-bucket` key rotate by default through an input the scanner does not read. `tenant-foundation`
-  keeps rotation off on its pooled key by Tyler's PLAT-241 decision and rotates on demand.
-- DynamoDB tables use the free AWS owned key, and `dynamodb-tables` takes a KMS key through
-  `server_side_encryption`.
-- CloudFront distributions on the default certificate cannot set a minimum TLS version;
-  `spa-frontend` already applies `TLSv1.2_2021` whenever a custom certificate is in use.
-- `ecr-repository` defaults to `IMMUTABLE`; `MUTABLE` is an explicit per-repository opt-in.
-- `release.yml` passes `secrets: inherit` because the release-tag App key is an Environment secret
-  that a caller cannot name.
+Code scanning findings resolved: the `staging-access-gate` Node tests match inline `<script>` and
+`<style>` bodies with attributes and any case, and every other finding goes to SEC for dismissal
+with its reason (PLAT-553). No plan change.
 
 ## 2.78.0
 
