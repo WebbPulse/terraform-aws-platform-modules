@@ -13,5 +13,5 @@ locals {
   key_store_table_arn                  = "arn:${data.aws_partition.current.partition}:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/${local.key_store_table_name}"
   pooled_key_alias                     = "alias/${var.product}-${var.environment}/tenant"
 
-  stripe_webhook_url = var.api_base_url == null ? null : "${var.api_base_url}/billing/stripe/webhook"
+  stripe_webhook_url = var.api_base_url == null || !var.stripe_webhook_enabled ? null : "${var.api_base_url}/billing/stripe/webhook"
 }

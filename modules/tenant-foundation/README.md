@@ -32,6 +32,10 @@ And the Stripe billing webhook endpoint:
 - the URL to register as the product's Stripe webhook endpoint, `api_base_url` plus the shared route
   `/billing/stripe/webhook`.
 
+A product with no Stripe webhook, or one whose signing secret lives elsewhere, sets
+`stripe_webhook_enabled = false` and gets only the pooled key pieces: no parameter, no reader
+policy, and every `stripe_webhook_*` output is null.
+
 The tenant-access role and the metering schedules land here in later releases (PLAT-244).
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/tenant-foundation`.
@@ -67,9 +71,10 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | `product` | Short product key, 2 to 24 lowercase letters and digits, no hyphen | required |
 | `environment` | Environment key, 2 to 16 lowercase letters and digits, no hyphen | required |
 | `key_service_role_names` | Role names the key-service policy is attached to, by position | `[]` |
-| `service_role_names` | Role names the reader policy is attached to, by position | `[]` |
+| `service_role_names` | Role names the reader policy is attached to, by position; must be empty when the webhook is off | `[]` |
 | `api_base_url` | https base URL of the API serving `POST /billing/stripe/webhook`, no trailing slash | `null` |
-| `stripe_webhook_secret_parameter_name` | Overrides the parameter name | `null` |
+| `stripe_webhook_secret_parameter_name` | Overrides the parameter name; must be null when the webhook is off | `null` |
+| `stripe_webhook_enabled` | Creates the signing secret parameter, the reader policy and its attachments | `true` |
 | `tags` | Tags on every resource | `{}` |
 
 ## Outputs
@@ -83,11 +88,11 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | `key_store_table_arn` | ARN of the key-store table |
 | `key_service_policy_arn` | ARN of the key-service policy |
 | `key_service_policy_json` | The key-service policy document |
-| `stripe_webhook_secret_parameter_name` | Name of the signing secret parameter |
-| `stripe_webhook_secret_parameter_arn` | ARN of the signing secret parameter |
-| `stripe_webhook_url` | URL to register with Stripe, or null without `api_base_url` |
-| `stripe_webhook_policy_arn` | ARN of the reader policy |
-| `stripe_webhook_policy_json` | The reader policy document |
+| `stripe_webhook_secret_parameter_name` | Name of the signing secret parameter, or null when the webhook is off |
+| `stripe_webhook_secret_parameter_arn` | ARN of the signing secret parameter, or null when the webhook is off |
+| `stripe_webhook_url` | URL to register with Stripe, or null without `api_base_url` or when the webhook is off |
+| `stripe_webhook_policy_arn` | ARN of the reader policy, or null when the webhook is off |
+| `stripe_webhook_policy_json` | The reader policy document, or null when the webhook is off |
 
 ## Gotchas
 
@@ -102,5 +107,12 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 - The parameter's value is ignored after the create, so `terraform apply` never reverts a rotated
   secret, and a replaced parameter (a renamed one) comes back holding the placeholder until the
   secret is put again.
+- Setting `stripe_webhook_enabled = false` on a stack that already applied the module destroys the
+  parameter and the secret in it. If another stack writes into the same parameter, run
+  `terraform state rm 'module.<name>.aws_ssm_parameter.stripe_webhook_secret[0]'` before the apply
+  so Terraform forgets it instead; a root `removed` block cannot reach a resource the child module
+  still declares.
+- Since 2.82.0 the parameter and the reader policy sit at `[0]`. The module's own `moved` blocks
+  carry existing state there, so the upgrade plans a move and no change.
 - Reading the parameter with `WithDecryption` needs no KMS grant: the `aws/ssm` key policy allows
   any principal in the account through SSM.

@@ -33,6 +33,11 @@ variable "service_role_names" {
     condition     = alltrue([for name in var.service_role_names : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", name))])
     error_message = "Every service_role_names entry must be an IAM role name, 1 to 64 characters, not an ARN."
   }
+
+  validation {
+    condition     = var.stripe_webhook_enabled || length(var.service_role_names) == 0
+    error_message = "service_role_names only names readers of the Stripe webhook secret, so it must be empty when stripe_webhook_enabled is false."
+  }
 }
 
 variable "api_base_url" {
@@ -55,6 +60,18 @@ variable "stripe_webhook_secret_parameter_name" {
     condition     = var.stripe_webhook_secret_parameter_name == null || can(regex("^/[A-Za-z0-9_./-]{1,1000}[A-Za-z0-9_.-]$", coalesce(var.stripe_webhook_secret_parameter_name, "/x/y")))
     error_message = "stripe_webhook_secret_parameter_name must be a hierarchical SSM name starting with /, not ending with /, or null for the default."
   }
+
+  validation {
+    condition     = var.stripe_webhook_enabled || var.stripe_webhook_secret_parameter_name == null
+    error_message = "stripe_webhook_secret_parameter_name names a parameter the module only creates when stripe_webhook_enabled is true, so it must be null when stripe_webhook_enabled is false."
+  }
+}
+
+variable "stripe_webhook_enabled" {
+  description = "Whether the module creates the Stripe webhook signing secret parameter, its reader policy and the policy attachments. False creates none of them, for a product with no Stripe webhook or one whose secret lives elsewhere, and turns every stripe_webhook_* output to null; service_role_names and stripe_webhook_secret_parameter_name must then be left unset. Switching an existing stack to false destroys the parameter and the secret in it."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "tags" {
