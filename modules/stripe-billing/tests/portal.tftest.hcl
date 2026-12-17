@@ -108,6 +108,46 @@ run "plan_switching_products_default_to_a_fixed_quantity" {
   }
 }
 
+run "the_default_adjustable_quantity_sends_the_minimum_stripe_stores" {
+  command = plan
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled  = true
+        products = ["pro", "team"]
+      }
+    }
+  }
+
+  assert {
+    condition = [for entry in stripe_billing_portal_configuration.this[0].features.subscription_update.products : { enabled = entry.adjustable_quantity.enabled, minimum = entry.adjustable_quantity.minimum }] == [
+      { enabled = false, minimum = 1 },
+      { enabled = false, minimum = 1 },
+    ]
+    error_message = "The default adjustable_quantity must send minimum = 1, the value Stripe stores, so the apply converges."
+  }
+}
+
+run "an_adjustable_quantity_without_a_minimum_sends_1" {
+  command = plan
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled             = true
+        products            = ["pro"]
+        adjustable_quantity = { enabled = true, maximum = 50 }
+      }
+    }
+  }
+
+  assert {
+    condition     = stripe_billing_portal_configuration.this[0].features.subscription_update.products[0].adjustable_quantity == { enabled = true, minimum = 1, maximum = 50 }
+    error_message = "An adjustable_quantity that leaves minimum unset must send minimum = 1."
+  }
+}
+
 run "adjustable_quantity_passes_through_to_each_product" {
   command = apply
 

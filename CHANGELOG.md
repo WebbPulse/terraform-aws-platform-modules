@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.91.0
+
+Targets 2.91.0.
+
+### `stripe-billing`: `adjustable_quantity.minimum` defaults to 1
+
+**No plan change** for existing callers whose portal already applied (PLAT-692). The
+`minimum` attribute of `portal.plan_switching.adjustable_quantity` now defaults to 1 instead of
+`null`, at the input default `{ enabled = false }` and whenever a caller leaves `minimum` unset.
+Stripe stores `minimum = 1` on every plan-switching product, even with quantities disabled, so a
+module that sent `null` failed the apply with `Provider produced inconsistent result after apply`
+on `adjustable_quantity.minimum` the first time a product joined plan switching (STUP-941). The
+configuration now matches what Stripe already holds, so a portal that applied before plans nothing
+new, and adding a product converges in one apply. A caller who set `minimum` explicitly, such as
+Standupless's `{ enabled = false, minimum = 1 }` workaround, sees no change and can drop the
+override.
+
 ## 2.90.0
 
 Targets 2.90.0.
@@ -48,26 +65,10 @@ moves its fixture to SHA256.
 
 ## 2.88.0
 
-Targets 2.88.0.
-
-### `staging-access-gate`: one gate for several distributions
-
-**No plan change** to any input, output or resource argument for existing callers (PLAT-632). The
-login Lambda package changes, so the function updates its code in place; nothing else moves. A new
-`viewer_request_handlers` input, default `{}`, creates one more viewer-request function per key,
-`<name>-access-gate-<key>`, each running its own application handler ahead of the same gate, and each
-optionally associated with one CloudFront KeyValueStore through `key_value_store_arns`. New outputs
-`viewer_request_function_arns` and `spa_frontend_access_gates` give each key's function ARN and a
-ready `spa-frontend` `access_gate` object. The single `viewer_request_function_arn` stays as it was.
-
-Every function shares the gate's login Lambda, key group and `Domain=<cookie_domain>` cookies, so one
-sign-in covers every distribution. A host under `cookie_domain` that is neither `site_host` nor an
-`additional_hosts` entry, such as a wildcard status page, cannot be a Cognito callback: its login
-request now goes to `site_host` with its full URL as `next`, and the callback returns the viewer to
-it. Absolute `next` targets are accepted only on `https` hosts under `cookie_domain`, and never in
-host scope. The new `staging-access-gate-multi-distribution` example gates a dashboard and a
-KeyValueStore-routed wildcard status distribution from one gate (UPTM-67).
-
+`staging-access-gate`: a new `viewer_request_handlers` input, default `{}`, adds one viewer-request
+function per key ahead of the same gate, so one sign-in covers several distributions, with new
+`viewer_request_function_arns` and `spa_frontend_access_gates` outputs (PLAT-632, UPTM-67). No plan
+change.
 
 ## 2.87.0
 

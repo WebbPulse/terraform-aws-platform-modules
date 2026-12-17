@@ -133,7 +133,10 @@ they are null while billing is off. Spanwake's `infra/stripe.tf` is a working ex
 and `portal.plan_switching.adjustable_quantity` decides whether they may change each listed
 product's quantity in the portal, between an optional `minimum` and `maximum`. It applies to every
 product in `plan_switching.products` and defaults to `{ enabled = false }`, because a per-seat
-quantity syncs from the app's membership, not from the portal. Before 2.86.0 the module sent no
+quantity syncs from the app's membership, not from the portal. `minimum` defaults to 1 whether or
+not quantities are enabled, because Stripe stores `minimum = 1` on every plan-switching product;
+before 2.91.0 the module sent `null`, and adding a product to plan switching failed the apply with
+an inconsistent-result error on `adjustable_quantity.minimum`. Before 2.86.0 the module sent no
 `adjustable_quantity`, so a portal imported with it enabled kept it; upgrading turns it off unless
 the call sets `adjustable_quantity = { enabled = true }`.
 
