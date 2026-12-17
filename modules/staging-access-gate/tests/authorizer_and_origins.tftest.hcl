@@ -46,6 +46,11 @@ run "without_an_http_api_id_no_gateway_authorizer_is_created" {
     condition     = output.http_api_authorizer_id == null
     error_message = "The authorizer id output must be null rather than an error in this branch, since consumers feed it straight into a route's authorizer_id and need to be able to tell the two branches apart."
   }
+
+  assert {
+    condition     = alltrue([for runtime in [aws_lambda_function.authorizer.runtime, aws_lambda_function.login.runtime, aws_lambda_function.confirm.runtime, aws_lambda_function.keygen.runtime] : runtime == "nodejs26.x"])
+    error_message = "Every gate function must run on nodejs26.x: Lambda ends Node.js 22 support on 2027-05-30 and refuses updates to Node.js 22 functions after 2027-08-31, so a gate left behind could no longer be changed."
+  }
 }
 
 run "an_http_api_id_creates_a_request_authorizer_that_inspects_the_whole_request" {

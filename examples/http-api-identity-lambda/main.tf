@@ -48,7 +48,7 @@ resource "aws_iam_role" "api" {
 resource "aws_lambda_function" "api" {
   function_name    = "${local.name}-api"
   role             = aws_iam_role.api.arn
-  runtime          = "nodejs22.x"
+  runtime          = "nodejs26.x"
   handler          = "index.handler"
   architectures    = ["arm64"]
   filename         = data.archive_file.handler.output_path

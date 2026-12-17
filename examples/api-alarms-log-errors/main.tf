@@ -63,7 +63,7 @@ resource "aws_lambda_function" "domain" {
 
   function_name    = "${local.name}-${each.key}"
   role             = aws_iam_role.domain.arn
-  runtime          = "nodejs22.x"
+  runtime          = "nodejs26.x"
   handler          = "index.handler"
   architectures    = ["arm64"]
   filename         = data.archive_file.handler.output_path

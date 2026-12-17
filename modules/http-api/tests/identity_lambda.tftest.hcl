@@ -111,6 +111,11 @@ run "lambda_mode_builds_a_request_authorizer_and_no_native_one" {
   }
 
   assert {
+    condition     = aws_lambda_function.identity_lambda[0].runtime == "nodejs26.x"
+    error_message = "The authorizer must run on nodejs26.x: Lambda ends Node.js 22 support on 2027-05-30 and refuses updates to Node.js 22 functions after 2027-08-31."
+  }
+
+  assert {
     condition     = aws_lambda_function.identity_lambda[0].environment[0].variables["IDENTITY_JWKS_URL"] == "https://api.example.com/api/auth/.well-known/jwks.json"
     error_message = "The JWKS URL must be derived from the issuer when none is given."
   }

@@ -72,7 +72,7 @@ resource "aws_lambda_function" "identity_lambda" {
   filename         = data.archive_file.identity_lambda[0].output_path
   source_code_hash = data.archive_file.identity_lambda[0].output_base64sha256
   handler          = "index.handler"
-  runtime          = "nodejs22.x"
+  runtime          = "nodejs26.x"
   architectures    = ["arm64"]
   memory_size      = 128
   timeout          = local.identity_lambda_timeout_seconds
