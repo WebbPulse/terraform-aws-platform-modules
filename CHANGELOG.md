@@ -7,6 +7,36 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.86.0
+
+Targets 2.86.0.
+
+### `stripe-billing`: set `adjustable_quantity` on portal plan-switching products
+
+**Plan change** for callers with plan switching on (PLAT-520). A new
+`portal.plan_switching.adjustable_quantity` input, `{ enabled, minimum, maximum }`, is sent on every
+product in `plan_switching.products`, and defaults to `{ enabled = false }`. Before this release the
+module sent no `adjustable_quantity`, so the provider kept whatever the portal already had. That hid
+a wrong live value: Standupless imported a portal with `adjustable_quantity.enabled = true` on both
+products, letting customers change a seat count that syncs from workspace membership (STUP-956).
+
+Upgrading, a caller with `plan_switching.enabled = true` plans an in-place update of
+`stripe_billing_portal_configuration.this` that turns quantity adjustment off on every listed
+product, unless it already was. A caller that wants customers to set their own quantity passes
+`adjustable_quantity = { enabled = true }`, with an optional whole-number `minimum` and `maximum`.
+The module refuses a negative or fractional bound, or a `minimum` above the `maximum`. Callers
+without a portal, or with plan switching off, see no plan change.
+
+### `stripe-billing`: the Terraform key lives in an SSM SecureString
+
+**No plan change**; README only (PLAT-431). The module README now names one supported place for
+the Terraform restricted key: an SSM SecureString at `/<product>/stripe/terraform-api-key`, read
+by the `stripe` provider through `ephemeral "aws_ssm_parameter"`. It is the only option a
+control-plane speculative PR plan can read with no Platform change. A sensitive workspace variable
+still works but puts the key in the setter's state, and a Secrets Manager secret fails the plan
+unless WebbPulse-Platform adds it to the workspace's `plan_secret_arns`. The README also shows how
+to gate an environment with `count` on the module call, since the module has no `enabled` input.
+
 ## 2.85.0
 
 Targets 2.85.0.
@@ -57,87 +87,9 @@ pinning a different `lambda_permission_statement_id` on the new entry.
 
 ## 2.83.0
 
-Targets 2.83.0. **Breaking**: needs Terraform 1.11 or later, and the first apply rotates the gate's
-secrets. Read the upgrade steps below before bumping.
-
-### No secret from `staging-access-gate`, `tenant-foundation` or `stripe-billing` reaches state
-
-Security fix (PLAT-618, SEC-56). These three modules put secret values in Terraform state and plans:
-the gate's origin verify value, its RSA cookie signing key and its Cognito client secret, and the
-Stripe webhook signing secret through tenant-foundation's placeholder parameter and stripe-billing's
-webhook endpoint. Anyone who can read a state version could mint gate sessions or forge Stripe
-events. CI now runs the org `terraform-lint` state secrets policy in `enforce` mode, so a module
-that adds a secret to state fails the pull request.
-
-`staging-access-gate`:
-
-- The origin verify value is an ephemeral `random_password` written through the SSM parameter's
-  write-only `value_wo`. The new `origin_verify_version` input, default `1`, is its
-  `value_wo_version`.
-- The cookie signing key pair is minted by a new keygen Lambda, `<name>-access-gate-keygen`, run
-  through `aws_lambda_invocation`. It writes the private key straight to the signing key parameter
-  and returns only the public PEM. Its role can only `ssm:PutParameter` that one parameter and
-  `kms:Encrypt` through SSM; it never reads the key back, logs it or returns it. The new
-  `signing_key_version` input, default `1`, rotates it. Terraform stops managing the parameter
-  itself through a `removed` block with `destroy = false`: aws provider 6.75.0 rewrites a write-only
-  value on any other update of the parameter, which would overwrite the Lambda's key. The CloudFront
-  public key now uses `name_prefix` and `create_before_destroy`, so a rotation never leaves the key
-  group empty.
-- The Cognito client is public (`generate_secret = false`). The login Lambda uses PKCE S256: the
-  verifier travels in the HttpOnly state cookie, and the token exchange sends `code_verifier` and
-  `client_id` with no Basic header. The client secret parameter and its IAM grant are gone. A sign-in
-  started before the upgrade fails with 400 once; starting it again works.
-- CloudFront no longer sends the origin verify header, so `origin_verify_header_value` is always
-  null. Direct callers such as health checks and e2e suites read the value from
-  `origin_verify_ssm_parameter_name` at runtime, which is what every consumer already does.
-- `tls` is no longer a required provider, and `random` must be 3.7 or later for ephemeral resources.
-
-`spa-frontend`: proxy mode adds no `custom_header` to the API origin. The API behavior already
-requires the signed cookie and forwards it, and the authorizer admits the request on it.
-`access_gate_origin_verify_header_value` is ignored and raises the
-`deprecated_origin_verify_header_value_is_unset` check warning; drop it from the module call.
-
-`tenant-foundation`: the module no longer creates the Stripe webhook signing secret parameter. It
-keeps the default name, `/<product>/<environment>/stripe/webhook-signing-secret`, the reader policy
-and the outputs; the consumer creates the SecureString and puts the secret in it out of band. A
-`removed` block with `destroy = false` forgets the existing parameter without deleting it.
-
-`stripe-billing`: the module no longer manages the webhook endpoint or writes its secret, because
-the stripe provider keeps `stripe_webhook_endpoint.secret` in state and no write-only form exists.
-`removed` blocks forget both without deleting either, so webhooks keep arriving. The webhook inputs
-are optional, ignored and raise the `deprecated_webhook_inputs_are_unset` check warning;
-`webhook_endpoint_id` and `webhook_secret_parameter_name` are always null. The live mode
-postcondition moves from the endpoint to every product, meter, price, portal configuration and tax
-rate the module manages. With no AWS resource left, the module no longer requires the `aws`
-provider; the `removed` block uses the caller's, which every consumer has.
-
-### Upgrading
-
-1. Run Terraform 1.11 or later.
-2. Apply. On a gate, this rotates the origin verify value, mints a new signing key, which ends every
-   session, and replaces the Cognito client, so its id changes. Nothing reads the client id outside
-   the module. In a stack that passed `access_gate_origin_verify_header_value` or any
-   `stripe-billing` webhook input, remove them to clear the check warnings.
-3. Purge the old state versions in the backend: they still hold the old origin verify value, the old
-   signing key, the client secret and any Stripe webhook secret Terraform ever wrote.
-4. Roll the Stripe webhook signing secret in the dashboard for every endpoint stripe-billing
-   created or tenant-foundation seeded, and put the new value into SSM with the command in the
-   tenant-foundation README.
-5. Rotate later by bumping `origin_verify_version` or `signing_key_version` by one and applying. A
-   signing key rotation ends every session.
-
-### The API stays reachable only through CloudFront
-
-With the header gone from CloudFront, the authorizer admits a request on the signed session cookie
-or the origin verify header, which only a caller holding the SSM parameter can send. A request to
-the `execute-api` endpoint with neither is refused; the Node suite covers it. Per consumer:
-
-- CarModPicker, Standupless, WebbPulse-Portfolio and WebbPulse-Terraform set
-  `disable_execute_api_endpoint = true` behind a custom domain, so the default endpoint is off, and
-  the custom domain still runs the authorizer.
-- Watchlamp leaves the default endpoint on, so it relies on the authorizer alone: no cookie and no
-  header means a 403. Setting `disable_execute_api_endpoint = true` there is recommended.
-- No consumer uses `spa-frontend` proxy mode or passed `access_gate_origin_verify_header_value`.
+`staging-access-gate`, `tenant-foundation`, `stripe-billing`: no secret reaches Terraform state,
+and the gated API is reachable only through CloudFront (PLAT-618). **Breaking**: needs Terraform
+1.11 or later, and the first apply rotates the gate's secrets.
 
 ## 2.82.0
 

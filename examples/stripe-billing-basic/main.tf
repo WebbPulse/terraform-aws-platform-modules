@@ -13,19 +13,19 @@ terraform {
   }
 }
 
-variable "stripe_api_key" {
-  description = "The product's Terraform restricted key for this environment, a test-mode key for staging. Set it as a sensitive workspace variable from 1Password through stdin; never commit it."
-  type        = string
-  sensitive   = true
-  ephemeral   = true
-}
-
 provider "aws" {
   region = "us-west-2"
 }
 
+data "aws_caller_identity" "current" {}
+
+ephemeral "aws_ssm_parameter" "stripe_terraform_key" {
+  arn             = "arn:aws:ssm:us-west-2:${data.aws_caller_identity.current.account_id}:parameter/flag/stripe/terraform-api-key"
+  with_decryption = true
+}
+
 provider "stripe" {
-  api_key = var.stripe_api_key
+  api_key = ephemeral.aws_ssm_parameter.stripe_terraform_key.value
 }
 
 module "tenant_foundation" {
@@ -89,6 +89,11 @@ module "stripe_billing" {
     privacy_policy_url   = "https://flagvane.example.com/privacy"
     terms_of_service_url = "https://flagvane.example.com/terms"
     default_return_url   = "https://app.staging.example.com/settings/billing"
+    plan_switching = {
+      enabled             = true
+      products            = ["pro"]
+      adjustable_quantity = { enabled = false }
+    }
   }
 }
 
