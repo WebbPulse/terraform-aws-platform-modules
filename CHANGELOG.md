@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.85.0
+
+Targets 2.85.0.
+
+### `codeartifact`: consumer read statement grants package ARNs
+
+**Additive plan change** for callers that attach `consumer_policy_statements` (PLAT-312). The
+`CodeArtifactRead` statement named only repository ARNs, but the package-level read actions,
+`DescribePackageVersion`, `GetPackageVersionAsset`, `GetPackageVersionReadme`,
+`ListPackageVersionAssets`, `ListPackageVersionDependencies` and `ListPackageVersions`, authorize
+against `package/<domain>/<repository>/*`, so a role built from the output alone was denied them. The
+statement now lists every repository ARN followed by every package ARN, the same shape as the
+`github-actions-role` `codeartifact_read` preset and the hand-written product policies. A caller's
+role policy plans an in-place update that only adds resources; the domain and repository policies do
+not change. `consumer_resource_arns` gains a `packages` list.
+
+The `github-actions-role` contract test now compares the preset's statements with the module's
+output whole, resources included, instead of only sids, actions and the bearer token condition.
+
 ## 2.84.0
 
 Targets 2.84.0.
@@ -122,24 +141,9 @@ the `execute-api` endpoint with neither is refused; the Node suite covers it. Pe
 
 ## 2.82.0
 
-Targets 2.82.0.
-
-### `tenant-foundation`: opt out of the Stripe webhook parameter and policy
-
-**No plan change** for existing callers (PLAT-584). A new `stripe_webhook_enabled` input, default
-`true`, decides whether the module creates the Stripe webhook signing secret parameter, its reader
-policy and the policy attachments. Flagvane uses the module only for its pooled tenant key and keeps
-its Stripe secrets under a different product key, and Waxtrail has no Stripe at all, yet both got an
-orphan parameter and an unattached policy. With `false` none of the three are created, and the
-`stripe_webhook_*` outputs, `stripe_webhook_url` included, are null rather than an error.
-`service_role_names` must then be empty and `stripe_webhook_secret_parameter_name` null; both are
-refused otherwise, so a caller cannot ask for an attachment that silently never happens.
-
-The parameter and the policy now carry `count`, so their addresses gain `[0]`. The module ships
-`moved` blocks for both, so a caller at the default plans two moves and 0 to add, change or destroy:
-no replacement and no attribute change. The attachments already had `count` and keep their
-addresses. Switching an existing stack to `false` destroys the parameter and the secret in it; the
-module README says how to forget it first when another stack writes into it.
+`tenant-foundation`: a new `stripe_webhook_enabled` input, default `true`, lets callers skip the
+Stripe webhook parameter, reader policy and attachments; `moved` blocks keep the default a no-op
+(PLAT-584). No plan change.
 
 ## 2.81.0
 

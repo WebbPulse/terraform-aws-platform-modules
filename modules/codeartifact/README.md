@@ -77,8 +77,8 @@ Action list defaults:
 | `repository_arns` | Repository key to ARN |
 | `repository_names` | Repository key to name |
 | `endpoints` | `"<repository>:<format>"` to endpoint URL, for example `"shared:pypi"` |
-| `consumer_resource_arns` | `{ domain, repositories }`, the ARN set a consumer's own policy names |
-| `consumer_policy_statements` | Three ready-made IAM statements for a consumer's own role |
+| `consumer_resource_arns` | `{ domain, repositories, packages }`, the ARN set a consumer's own policy names |
+| `consumer_policy_statements` | Three ready-made IAM statements for a consumer's own role; the read statement covers every repository ARN and every `package/<domain>/<repository>/*` ARN |
 
 ## Gotchas
 
@@ -103,6 +103,10 @@ Action list defaults:
   `consumer_policy_statements` includes.
 - `ReadFromRepository` is all or nothing per repository; a package ARN cannot narrow it to a subset
   of packages.
+- A consumer's own role needs the package ARNs as well as the repository ARNs. Package-level read
+  actions such as `DescribePackageVersion`, `GetPackageVersionAsset` and `GetPackageVersionReadme`
+  authorize against `package/<domain>/<repository>/*`, so a role granted them on repository ARNs
+  alone is denied. `consumer_policy_statements` grants the read actions on both.
 - Upstream order is significant and the whole list is replaced on update, so reordering `upstreams`
   is a real change. AWS caps a repository at 10 direct upstreams.
 - `domain_policy_document` replaces the generated domain policy only. `reader_account_ids` and

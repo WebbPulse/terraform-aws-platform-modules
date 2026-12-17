@@ -29,15 +29,16 @@ output "endpoints" {
 }
 
 output "consumer_resource_arns" {
-  description = "The ARNs a consumer's own reader role policy needs, as an object with domain and repositories. codeartifact:GetAuthorizationToken is granted on domain; every repository-level read action is granted on repositories. sts:GetServiceBearerToken goes alongside them on Resource \"*\", and is the piece most often forgotten."
+  description = "The ARNs a consumer's own reader role policy needs, as an object with domain and repositories. codeartifact:GetAuthorizationToken is granted on domain; every repository-level read action is granted on repositories, and every package-level read action on packages, the package/<domain>/<repository>/* ARN of each repository. sts:GetServiceBearerToken goes alongside them on Resource \"*\", and is the piece most often forgotten."
   value = {
     domain       = aws_codeartifact_domain.this.arn
     repositories = sort(values(local.repository_arns))
+    packages     = sort(values(local.package_arns))
   }
 }
 
 output "consumer_policy_statements" {
-  description = "A ready-made pair of IAM statements for a consumer's own role: codeartifact read on this domain and its repositories, plus sts:GetServiceBearerToken. Feed it straight to the github-actions-role module's policy_statements input, or jsonencode it into an aws_iam_role_policy. The grant is only half of the pair; the domain and repository policies here are the other half."
+  description = "Three ready-made IAM statements for a consumer's own role: codeartifact:GetAuthorizationToken on this domain, the reader_repository_actions on every repository ARN and every package/<domain>/<repository>/* ARN, because the package-level read actions such as DescribePackageVersion and GetPackageVersionAsset authorize against the package and not the repository, plus sts:GetServiceBearerToken. Feed it straight to the github-actions-role module's policy_statements input, or jsonencode it into an aws_iam_role_policy. The grant is only half of the pair; the domain and repository policies here are the other half."
   value = [
     {
       Sid      = "CodeArtifactToken"
@@ -49,7 +50,7 @@ output "consumer_policy_statements" {
       Sid      = "CodeArtifactRead"
       Effect   = "Allow"
       Action   = sort(distinct(var.reader_repository_actions))
-      Resource = sort(values(local.repository_arns))
+      Resource = concat(sort(values(local.repository_arns)), sort(values(local.package_arns)))
     },
     {
       Sid      = "CodeArtifactBearerToken"

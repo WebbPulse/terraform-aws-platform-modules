@@ -19,6 +19,8 @@ locals {
 
   repository_arns = { for k, r in local.repositories : k => r.arn }
 
+  package_arns = { for k, arn in local.repository_arns : k => "${replace(arn, ":repository/", ":package/")}/*" }
+
   reader_principals = sort(distinct(concat(
     [for a in var.reader_account_ids : "arn:aws:iam::${a}:root"],
     var.reader_principal_arns,
@@ -103,7 +105,7 @@ locals {
         Effect    = "Allow"
         Principal = { AWS = local.publisher_principal_value }
         Action    = local.publish_package_actions
-        Resource  = "${replace(local.repository_arns[k], ":repository/", ":package/")}/*"
+        Resource  = local.package_arns[k]
       }] : [],
       length(local.publish_repository_actions) > 0 ? [{
         Sid       = "PublishRepositoryAccess"
