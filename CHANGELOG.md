@@ -7,6 +7,28 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.90.0
+
+Targets 2.90.0.
+
+### `http-api`, `staging-access-gate`: every module Lambda runs on Node.js 26
+
+**Plan change**: in-place runtime updates only (PLAT-694). Lambda ends Node.js 22 support on
+2027-05-30, blocks new Node.js 22 functions on 2027-07-29 and refuses updates to existing ones on
+2027-08-31, after which any Terraform change to such a function fails. Every Node function the
+modules ship moves from `nodejs22.x` to `nodejs26.x`, the newest runtime Lambda supports, until
+2029-04-30. The handlers use only Node built-ins, and their unit tests now run on Node 26 in CI.
+
+- `staging-access-gate`: the authorizer, login, confirm and keygen functions each plan one in-place
+  `runtime` update. Their packages do not change, and the keygen and confirm invocations do not
+  re-run, so the CloudFront public key, key group and viewer-request functions are untouched and no
+  session cookie is invalidated.
+- `http-api`: a caller with `identity_jwt.mode = "lambda"` plans one in-place `runtime` update of
+  `aws_lambda_function.identity_lambda`. Native mode, the default, sees no plan change.
+- `lambda-function` takes `runtime` from the caller and has no default or allow list, so nothing
+  changes for its consumers: a caller that pins `nodejs22.x` keeps it, and should move to
+  `nodejs26.x` before 2027-05-30. The examples now use `nodejs26.x`.
+
 ## 2.89.0
 
 Targets 2.89.0.
@@ -49,24 +71,8 @@ KeyValueStore-routed wildcard status distribution from one gate (UPTM-67).
 
 ## 2.87.0
 
-Targets 2.87.0.
-
-### `staging-access-gate`: host-only session cookies
-
-**No plan change** to any input, output or resource argument for existing callers (PLAT-629). The
-login and authorizer Lambda packages change, so both functions update their code in place; their
-environments do not change at the default. A new `cookie_scope` input, default `"domain"`, keeps
-today's cookies: `Domain=<cookie_domain>` and a policy for `https://*<cookie_domain>/*`.
-
-`"host"` issues the three `CloudFront-*` cookies with no `Domain` attribute and signs a policy for
-`https://<host>/*`, the one host that completed sign-in (`site_host` or an `additional_hosts`
-entry), so no other host, a separate `api.staging.*` included, ever receives them. The browser
-reaches the API same-origin through `spa-frontend`'s proxy mode. The authorizer then accepts only
-those per-host policies, listed in a new `COOKIE_RESOURCES` environment variable that is set in host
-scope alone. A domain-scoped set left in a browser from before the switch is expired at the next
-sign-in, since CloudFront refuses a request that carries two sets. New outputs `cookie_scope` and
-`signed_policy_resources` let anything minting cookies with the signing key match the shape. The
-`spa-frontend-with-access-gate-proxy` example now runs in host scope (SEC-57).
+`staging-access-gate`: a `cookie_scope` input, default `"domain"`, can issue host-only session cookies
+signed for the one host that completed sign-in (PLAT-629, SEC-57). No plan change at the default.
 
 ## 2.86.0
 

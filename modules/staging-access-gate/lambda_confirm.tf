@@ -51,7 +51,7 @@ resource "aws_lambda_function" "confirm" {
   filename         = data.archive_file.confirm.output_path
   source_code_hash = data.archive_file.confirm.output_base64sha256
   handler          = "index.handler"
-  runtime          = "nodejs22.x"
+  runtime          = "nodejs26.x"
   architectures    = ["arm64"]
   memory_size      = 128
   timeout          = 30

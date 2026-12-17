@@ -76,7 +76,7 @@ variable "package_type" {
 }
 
 variable "runtime" {
-  description = "Lambda managed runtime identifier, for example python3.13 or nodejs22.x. Required when package_type is Zip; must be null when it is Image."
+  description = "Lambda managed runtime identifier, for example python3.13 or nodejs26.x. Required when package_type is Zip; must be null when it is Image."
   type        = string
   default     = null
 

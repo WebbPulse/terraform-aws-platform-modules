@@ -41,7 +41,7 @@ resource "aws_lambda_function" "api" {
   function_name = "example-production-api"
   role          = aws_iam_role.lambda.arn
   handler       = "index.handler"
-  runtime       = "nodejs22.x"
+  runtime       = "nodejs26.x"
   s3_bucket     = module.github_actions_role.lambda_artifact_bucket_name
   s3_key        = "api.zip"
 }
