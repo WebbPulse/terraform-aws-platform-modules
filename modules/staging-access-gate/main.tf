@@ -1,7 +1,11 @@
 resource "aws_cloudfront_public_key" "signing" {
-  name        = "${var.name}-access-gate"
+  name_prefix = "${var.name}-access-gate-"
   comment     = "Verifies the signed cookies the ${var.name} access gate issues."
-  encoded_key = tls_private_key.signing.public_key_pem
+  encoded_key = local.signing_public_key_pem
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_cloudfront_key_group" "signing" {

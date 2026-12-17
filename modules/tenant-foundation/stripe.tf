@@ -1,19 +1,3 @@
-resource "aws_ssm_parameter" "stripe_webhook_secret" {
-  count = var.stripe_webhook_enabled ? 1 : 0
-
-  name        = local.stripe_webhook_secret_parameter_name
-  description = "Stripe webhook signing secret for ${local.name_prefix}. Set out of band from 1Password; Terraform seeds a placeholder and ignores the value."
-  type        = "SecureString"
-  tier        = "Standard"
-  key_id      = "alias/aws/ssm"
-  value       = "set-out-of-band"
-  tags        = var.tags
-
-  lifecycle {
-    ignore_changes = [value]
-  }
-}
-
 data "aws_iam_policy_document" "stripe_webhook" {
   count = var.stripe_webhook_enabled ? 1 : 0
 

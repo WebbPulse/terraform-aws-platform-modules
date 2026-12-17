@@ -1,11 +1,11 @@
 output "stripe_webhook_secret_parameter_name" {
-  description = "Name of the SSM SecureString holding the Stripe webhook signing secret. Put the whsec_ value here out of band; the webhook handler reads it with GetParameter WithDecryption. Null when stripe_webhook_enabled is false."
-  value       = one(aws_ssm_parameter.stripe_webhook_secret[*].name)
+  description = "Name of the SSM SecureString the webhook handler reads the Stripe signing secret from, with GetParameter WithDecryption. Since 2.83.0 the module only names it: the consumer creates the SecureString and puts the whsec_ value in it out of band, so the value never enters Terraform state. Null when stripe_webhook_enabled is false."
+  value       = var.stripe_webhook_enabled ? local.stripe_webhook_secret_parameter_name : null
 }
 
 output "stripe_webhook_secret_parameter_arn" {
-  description = "ARN of the Stripe webhook signing secret parameter. Null when stripe_webhook_enabled is false."
-  value       = one(aws_ssm_parameter.stripe_webhook_secret[*].arn)
+  description = "ARN of the Stripe webhook signing secret parameter, the one the reader policy grants. The module does not create the parameter. Null when stripe_webhook_enabled is false."
+  value       = var.stripe_webhook_enabled ? local.stripe_webhook_secret_parameter_arn : null
 }
 
 output "stripe_webhook_url" {

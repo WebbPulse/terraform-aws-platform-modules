@@ -35,12 +35,9 @@ resource "aws_iam_role_policy" "login" {
         Resource = "${aws_cloudwatch_log_group.login.arn}:*"
       },
       {
-        Effect = "Allow"
-        Action = ["ssm:GetParameters", "ssm:GetParameter"]
-        Resource = [
-          aws_ssm_parameter.signing_key.arn,
-          aws_ssm_parameter.client_secret.arn,
-        ]
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = local.signing_key_parameter_arn
       },
     ]
   })
@@ -61,19 +58,18 @@ resource "aws_lambda_function" "login" {
 
   environment {
     variables = {
-      COGNITO_DOMAIN      = local.hosted_ui_domain
-      COGNITO_ISSUER      = "https://cognito-idp.${local.region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
-      CLIENT_ID           = aws_cognito_user_pool_client.login.id
-      CLIENT_SECRET_PARAM = aws_ssm_parameter.client_secret.name
-      SIGNING_KEY_PARAM   = aws_ssm_parameter.signing_key.name
-      KEY_PAIR_ID         = aws_cloudfront_public_key.signing.id
-      COOKIE_DOMAIN       = var.cookie_domain
-      SITE_HOST           = var.site_host
-      ALLOWED_HOSTS       = join(",", local.all_hosts)
-      ALLOWED_EMAILS      = join(",", [for e in var.allowed_emails : lower(e)])
-      AUTH_PREFIX         = var.auth_path_prefix
-      SESSION_SECONDS     = tostring(var.session_hours * 3600)
-      NODE_OPTIONS        = "--enable-source-maps"
+      COGNITO_DOMAIN    = local.hosted_ui_domain
+      COGNITO_ISSUER    = "https://cognito-idp.${local.region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
+      CLIENT_ID         = aws_cognito_user_pool_client.login.id
+      SIGNING_KEY_PARAM = local.signing_key_parameter_name
+      KEY_PAIR_ID       = aws_cloudfront_public_key.signing.id
+      COOKIE_DOMAIN     = var.cookie_domain
+      SITE_HOST         = var.site_host
+      ALLOWED_HOSTS     = join(",", local.all_hosts)
+      ALLOWED_EMAILS    = join(",", [for e in var.allowed_emails : lower(e)])
+      AUTH_PREFIX       = var.auth_path_prefix
+      SESSION_SECONDS   = tostring(var.session_hours * 3600)
+      NODE_OPTIONS      = "--enable-source-maps"
     }
   }
 

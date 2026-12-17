@@ -34,18 +34,18 @@ output "api_path_pattern" {
 }
 
 output "origin_verify_header_name" {
-  description = "Custom header name to add to the API origin."
+  description = "Name of the header a direct caller sends with the value it reads from origin_verify_ssm_parameter_name."
   value       = var.origin_verify_header_name
 }
 
 output "origin_verify_header_value" {
-  description = "Custom header value to add to the API origin."
-  value       = random_password.origin_verify.result
+  description = "Deprecated since 2.83.0 and always null; removed in a later release. The value is now generated ephemerally and written write-only, so Terraform never holds it to output. Read it at runtime from origin_verify_ssm_parameter_name instead."
+  value       = null
   sensitive   = true
 }
 
 output "origin_verify_ssm_parameter_name" {
-  description = "SSM parameter holding the origin verification header value, for pipelines that need to call the API host directly."
+  description = "SSM parameter holding the origin verification header value, for pipelines and backends that need it at runtime. This is the only place the value lives; Terraform state never holds it."
   value       = aws_ssm_parameter.origin_verify.name
 }
 
@@ -115,13 +115,13 @@ output "identity_jwt_route_keys" {
 }
 
 output "signing_key_ssm_parameter_name" {
-  description = "SSM parameter holding the RSA private key the gate signs CloudFront cookies with. The e2e suite reads it in staging to mint its own session cookies. The parameter is a SecureString; this output is the name only, never the key."
-  value       = aws_ssm_parameter.signing_key.name
+  description = "SSM parameter holding the RSA private key the gate signs CloudFront cookies with. The keygen Lambda writes it and owns it, so Terraform neither manages the parameter nor holds the key. The e2e suite reads it in staging to mint its own session cookies. The parameter is a SecureString; this output is the name only, never the key."
+  value       = local.signing_key_parameter_name
 }
 
 output "signing_key_ssm_parameter_arn" {
   description = "ARN of the SSM parameter holding the signing private key, for the ssm:GetParameter grant the e2e role needs in staging. The ARN is not secret; the key it names is and stays in the parameter."
-  value       = aws_ssm_parameter.signing_key.arn
+  value       = local.signing_key_parameter_arn
 }
 
 output "signing_key_pair_id" {
@@ -140,6 +140,6 @@ output "ci_reader_policy_statements" {
 }
 
 output "spa_frontend_access_gate" {
-  description = "The object spa-frontend's access_gate input takes, built from this gate. The origin verification header value stays out of it and goes to access_gate_origin_verify_header_value separately, as spa-frontend documents. login_origin_id, sign_spa_shell and the API proxy members are left to spa-frontend's defaults; merge() them in to override."
+  description = "The object spa-frontend's access_gate input takes, built from this gate. CloudFront sends no origin verification header since 2.83.0, so nothing secret goes to spa-frontend. login_origin_id, sign_spa_shell and the API proxy members are left to spa-frontend's defaults; merge() them in to override."
   value       = local.spa_frontend_access_gate
 }

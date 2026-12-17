@@ -34,27 +34,17 @@ override_data {
   }
 }
 
-run "the_signing_secret_is_a_standard_tier_secure_string_under_the_product_path" {
+run "the_signing_secret_is_named_under_the_product_path_and_never_managed" {
   command = plan
 
   assert {
-    condition     = aws_ssm_parameter.stripe_webhook_secret[0].name == "/flag/staging/stripe/webhook-signing-secret"
+    condition     = output.stripe_webhook_secret_parameter_name == "/flag/staging/stripe/webhook-signing-secret"
     error_message = "The signing secret must default to /<product>/<environment>/stripe/webhook-signing-secret, so every product finds it in the same place."
   }
 
   assert {
-    condition     = aws_ssm_parameter.stripe_webhook_secret[0].type == "SecureString"
-    error_message = "The webhook signing secret must be a SecureString: anyone holding it can forge Stripe events."
-  }
-
-  assert {
-    condition     = aws_ssm_parameter.stripe_webhook_secret[0].tier == "Standard"
-    error_message = "The parameter must be standard tier, which is free; advanced tier is billed per parameter per month."
-  }
-
-  assert {
-    condition     = aws_ssm_parameter.stripe_webhook_secret[0].key_id == "alias/aws/ssm"
-    error_message = "The parameter must stay on the AWS managed aws/ssm key, which costs nothing at rest."
+    condition     = output.stripe_webhook_secret_parameter_arn == "arn:aws:ssm:us-west-2:123456789012:parameter/flag/staging/stripe/webhook-signing-secret"
+    error_message = "The ARN output must name the same parameter the reader policy grants."
   }
 
   assert {
@@ -77,8 +67,8 @@ run "the_webhook_pieces_are_created_by_default" {
   command = plan
 
   assert {
-    condition     = length(aws_ssm_parameter.stripe_webhook_secret) == 1 && length(aws_iam_policy.stripe_webhook) == 1
-    error_message = "With stripe_webhook_enabled left at its default, the signing secret parameter and its reader policy must still be created, so existing callers see no change."
+    condition     = length(aws_iam_policy.stripe_webhook) == 1
+    error_message = "With stripe_webhook_enabled left at its default, the reader policy must still be created, so existing callers see no change."
   }
 
   assert {
@@ -93,11 +83,6 @@ run "opting_out_creates_no_webhook_pieces_and_nulls_their_outputs" {
   variables {
     stripe_webhook_enabled = false
     api_base_url           = "https://api.staging.flagvane.example"
-  }
-
-  assert {
-    condition     = length(aws_ssm_parameter.stripe_webhook_secret) == 0
-    error_message = "Opting out must not create the signing secret parameter."
   }
 
   assert {
@@ -199,8 +184,13 @@ run "a_custom_parameter_name_is_honoured" {
   }
 
   assert {
-    condition     = aws_ssm_parameter.stripe_webhook_secret[0].name == "/flagvane/staging/billing/stripe-whsec"
+    condition     = output.stripe_webhook_secret_parameter_name == "/flagvane/staging/billing/stripe-whsec"
     error_message = "A given parameter name must replace the default path."
+  }
+
+  assert {
+    condition     = jsondecode(data.aws_iam_policy_document.stripe_webhook[0].json).Statement[0].Resource == "arn:aws:ssm:us-west-2:123456789012:parameter/flagvane/staging/billing/stripe-whsec"
+    error_message = "The reader policy must follow a given parameter name."
   }
 }
 

@@ -15,6 +15,11 @@ locals {
 
   ssm_prefix = "/${var.name}/access-gate"
 
+  signing_key_parameter_name = "${local.ssm_prefix}/signing-private-key"
+  signing_key_parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${local.region}:${data.aws_caller_identity.current.account_id}:parameter${local.signing_key_parameter_name}"
+
+  signing_public_key_pem = jsondecode(aws_lambda_invocation.keygen.result).public_key_pem
+
   login_permission_source_arn = coalesce(var.cloudfront_distribution_arn, "arn:${data.aws_partition.current.partition}:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*")
 
   allowed_usernames = toset([for e in var.allowed_emails : lower(e)])
@@ -70,7 +75,7 @@ locals {
   identity_jwt_config_json = jsonencode(merge(
     {
       route_keys              = local.identity_jwt_enabled ? local.identity_jwt_route_keys : []
-      signing_public_key_pem  = tls_private_key.signing.public_key_pem
+      signing_public_key_pem  = local.signing_public_key_pem
       anonymous_path_prefixes = local.identity_anonymous_path_prefixes
       api_key_prefixes        = local.identity_api_key_prefixes
       jwks_fetch_timeout_ms   = local.identity_jwks_fetch_timeout_ms
@@ -101,7 +106,7 @@ locals {
     {
       sid       = "ReadGateParameters"
       actions   = ["ssm:GetParameter"]
-      resources = [aws_ssm_parameter.origin_verify.arn, aws_ssm_parameter.signing_key.arn]
+      resources = [aws_ssm_parameter.origin_verify.arn, local.signing_key_parameter_arn]
       condition = null
     },
     {

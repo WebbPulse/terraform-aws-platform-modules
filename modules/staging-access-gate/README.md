@@ -50,7 +50,9 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `cloudfront_distribution_arn` | Narrows the login function URL invoke permission to one distribution | `null` |
 | `http_api_id` | HTTP API to attach the origin-verify REQUEST authorizer to | `null` |
 | `http_api_attached` | Plan time known override for whether that authorizer is created; null derives it from `http_api_id` | `null` |
-| `origin_verify_header_name` | Header CloudFront adds to API origin requests and the authorizer checks | `"x-origin-verify"` |
+| `origin_verify_header_name` | Header the authorizer admits a direct (non-browser) caller on; CloudFront no longer sends it since 2.83.0 | `"x-origin-verify"` |
+| `origin_verify_version` | Bump to write a fresh origin verify value; whole number, at least 1 | `1` |
+| `signing_key_version` | Bump to make the keygen Lambda mint a new cookie signing key pair; ends every session | `1` |
 | `invite_login_url`, `invite_email_subject`, `invite_email_message`, `invite_sms_message` | Deprecated and ignored since 2.81.0; no invitation is sent. A non-null value plans, with a check warning | `null` |
 | `mfa_configuration` | Cognito MFA setting: `OFF`, `OPTIONAL` or `ON`; software token (TOTP) only, never SMS | `"OPTIONAL"` |
 | `log_retention_days` | CloudWatch Logs retention for the module's Lambdas; 0 never expires | `7` |
@@ -87,11 +89,11 @@ not start with `ey`, which is where a JWT header begins.
 | `auth_path_pattern` | Path pattern for the ordered behavior routing to the login origin |
 | `api_path_pattern` | Path pattern for the ordered behavior routing to the API origin |
 | `session_required_path` | Login origin path for the 403 custom error response; sends the viewer to login with `next` |
-| `origin_verify_header_name` | Custom header name to add to the API origin |
-| `origin_verify_header_value` | Custom header value to add to the API origin (sensitive) |
+| `origin_verify_header_name` | Header name the authorizer admits a direct caller on |
+| `origin_verify_header_value` | Deprecated: always null since 2.83.0; direct callers read the value from SSM at runtime |
 | `origin_verify_ssm_parameter_name` | SSM parameter holding the origin verification header value |
 | `origin_verify_ssm_parameter_arn` | ARN of that SSM parameter |
-| `signing_key_ssm_parameter_name` | SSM parameter holding the cookie signing private key (SecureString; the name only) |
+| `signing_key_ssm_parameter_name` | SSM parameter the keygen Lambda writes the cookie signing private key to (SecureString; the name only) |
 | `signing_key_ssm_parameter_arn` | ARN of that SSM parameter, for the `ssm:GetParameter` grant |
 | `signing_key_pair_id` | CloudFront public key id for the `CloudFront-Key-Pair-Id` cookie |
 | `cookie_domain` | Domain the signed session cookies are scoped to |
@@ -108,7 +110,7 @@ not start with `ey`, which is where a JWT header begins.
 | `identity_jwt_route_keys` | The route keys it requires a token on, sorted; empty when nothing is enforced |
 | `authorizer_function_arn` | Unqualified ARN of the authorizer Lambda, whose package carries `identity_jwt_config.json` |
 | `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters and the authorizer's identity route config: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only, and `lambda:GetFunction` on the unqualified authorizer ARN |
-| `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes, without the origin verify secret |
+| `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes |
 
 ## Wiring a CI role and `spa-frontend`
 
@@ -132,8 +134,7 @@ module "deploy_role" {
 }
 
 module "frontend" {
-  access_gate                            = local.staging_gate_enabled ? module.staging_access_gate[0].spa_frontend_access_gate : null
-  access_gate_origin_verify_header_value = local.staging_gate_enabled ? module.staging_access_gate[0].origin_verify_header_value : null
+  access_gate = local.staging_gate_enabled ? module.staging_access_gate[0].spa_frontend_access_gate : null
 }
 ```
 
@@ -155,11 +156,34 @@ resolves to, which encrypts the gate's parameters because they name no key; it i
 
 ## Design
 
-Sign-in is a Cognito user pool (admin-create-only, hosted UI, confidential client). A login Lambda
-behind a function URL exchanges the code and issues CloudFront signed cookies scoped to
-`cookie_domain`, which CloudFront verifies on every key-group behavior. An HTTP API REQUEST
-authorizer verifies the same cookies, or the `x-origin-verify` header, so the API host cannot be
-called around the gate. The allow-list ledger fields live at `staging_access_gate/users`.
+Sign-in is a Cognito user pool (admin-create-only, hosted UI, public client with PKCE). A login
+Lambda behind a function URL starts the flow with an S256 code challenge, keeps the verifier in the
+HttpOnly state cookie, exchanges the code with the verifier and the client id and no client
+secret, and issues CloudFront signed cookies scoped to `cookie_domain`, which CloudFront verifies on
+every key-group behavior. An HTTP API REQUEST authorizer verifies the same cookies, or the
+`x-origin-verify` header a direct caller reads from SSM, so the API host cannot be called around
+the gate.
+
+## Secrets and Terraform state
+
+Since 2.83.0 no secret the gate uses is in Terraform state or a plan:
+
+- The origin verify value comes from an ephemeral `random_password` and is written with the SSM
+  parameter's write-only `value_wo`. `origin_verify_version` is its `value_wo_version`: bump it to
+  write a fresh value.
+- The cookie signing key pair is minted by the keygen Lambda, `<name>-access-gate-keygen`, invoked
+  through `aws_lambda_invocation`. It writes the private key straight to
+  `signing_key_ssm_parameter_name` and returns only the public PEM, which feeds the CloudFront
+  public key and the identity JWT config. Its role holds `ssm:PutParameter` on that one parameter
+  and `kms:Encrypt` through SSM, and nothing that reads the key back. Terraform does not manage
+  the parameter itself: the aws provider rewrites a write-only value on any other parameter update,
+  which would clobber the Lambda's key. Bump `signing_key_version` to rotate; the public key is
+  replaced create-before-destroy, and every session ends.
+- The Cognito client is public, so there is no client secret.
+
+Upgrading from 2.82.0 or earlier, the first apply rewrites the origin verify value, mints a new
+signing key (every session ends) and replaces the Cognito client, so its id changes. The old values
+remain in old state versions in the backend: purge them. The allow-list ledger fields live at `staging_access_gate/users`.
 
 ## Signing in for the first time
 
@@ -289,8 +313,6 @@ and then follows the steps above. Users who already set a password are unaffecte
   `x-cache: Error from cloudfront` and CloudFront's own error body, because the sign-in-required
   page comes from the same function. Both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` are
   required and the module grants both.
-- The RSA signing key pair is generated by Terraform and therefore lives in state. Acceptable for a
-  staging gate, not for production credentials.
 - The signing key outputs exist so the e2e suite can mint its own session cookies in staging: grant
   the test role `ssm:GetParameter` on `signing_key_ssm_parameter_arn` there and nowhere else. The
   name and the ARN are not sensitive and are not marked so; the key stays in the SecureString.

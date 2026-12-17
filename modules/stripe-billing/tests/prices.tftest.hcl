@@ -1,13 +1,9 @@
-mock_provider "aws" {}
-
 mock_provider "stripe" {}
 
 variables {
-  product                              = "flag"
-  environment                          = "staging"
-  stripe_account_id                    = "acct_1UkxmoI383NKypyv"
-  stripe_webhook_url                   = "https://api.staging.example.com/billing/stripe/webhook"
-  stripe_webhook_secret_parameter_name = "/flag/staging/stripe/webhook-signing-secret"
+  product           = "flag"
+  environment       = "staging"
+  stripe_account_id = "acct_1UkxmoI383NKypyv"
 
   products = {
     pro = {

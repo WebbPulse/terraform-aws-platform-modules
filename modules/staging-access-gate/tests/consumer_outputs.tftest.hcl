@@ -36,6 +36,12 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_lambda_invocation" {
+    defaults = {
+      result = "{\"public_key_pem\":\"-----BEGIN PUBLIC KEY-----\\nMOCK\\n-----END PUBLIC KEY-----\\n\"}"
+    }
+  }
+
   mock_data "aws_region" {
     defaults = {
       region = "us-west-2"
@@ -91,8 +97,8 @@ run "ci_reader_statements_grant_only_the_two_gate_parameters_the_ssm_key_and_the
   }
 
   assert {
-    condition     = toset(output.ci_reader_policy_statements[0].resources) == toset([aws_ssm_parameter.origin_verify.arn, aws_ssm_parameter.signing_key.arn]) && length(output.ci_reader_policy_statements[0].resources) == 2
-    error_message = "ssm:GetParameter must name the origin verification and signing key parameters and nothing else. The Cognito client secret parameter in particular stays out of reach of CI."
+    condition     = toset(output.ci_reader_policy_statements[0].resources) == toset([aws_ssm_parameter.origin_verify.arn, "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key"]) && length(output.ci_reader_policy_statements[0].resources) == 2
+    error_message = "ssm:GetParameter must name the origin verification and signing key parameters and nothing else."
   }
 
   assert {

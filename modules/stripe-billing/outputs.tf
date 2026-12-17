@@ -29,13 +29,13 @@ output "meter_event_names" {
 }
 
 output "webhook_endpoint_id" {
-  description = "Id of the Stripe webhook endpoint. Its signing secret is never an output: it goes straight into stripe_webhook_secret_parameter_name."
-  value       = stripe_webhook_endpoint.this.id
+  description = "Deprecated: always null since 2.83.0, when the module stopped managing the webhook endpoint so its signing secret stays out of Terraform state. Removed in a later release."
+  value       = null
 }
 
 output "webhook_secret_parameter_name" {
-  description = "The SSM parameter the signing secret was written to, or null when write_webhook_secret is false."
-  value       = var.write_webhook_secret ? var.stripe_webhook_secret_parameter_name : null
+  description = "Deprecated: always null since 2.83.0, when the module stopped writing the webhook signing secret. Read the name from tenant-foundation's stripe_webhook_secret_parameter_name. Removed in a later release."
+  value       = null
 }
 
 output "portal_configuration_id" {

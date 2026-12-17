@@ -58,9 +58,10 @@ function ev(uri, opts={}) {
   process.env.ALLOWED_HOSTS='www.staging.example.com,staging.example.com'; process.env.ALLOWED_EMAILS='Me@Example.com';
   process.env.COOKIE_DOMAIN='staging.example.com'; process.env.KEY_PAIR_ID='KPUB1'; process.env.CLIENT_ID='cid';
   process.env.COGNITO_DOMAIN='https://x-gate.auth.us-west-2.amazoncognito.com'; process.env.COGNITO_ISSUER='https://cognito-idp.us-west-2.amazonaws.com/us-west-2_abc';
-  process.env.SIGNING_KEY_PARAM='/k'; process.env.CLIENT_SECRET_PARAM='/s';
+  process.env.SIGNING_KEY_PARAM='/k';
   const ssmMod = require('@aws-sdk/client-ssm');
-  ssmMod.SSMClient.prototype.send = async () => ({ Parameters: [{Name:'/k', Value: pem},{Name:'/s', Value:'secret'}] });
+  const ssmCalls = [];
+  ssmMod.SSMClient.prototype.send = async (cmd) => { ssmCalls.push(cmd.input); return { Parameter: { Name: '/k', Value: pem } }; };
   const login = require('../lambda/login/index.js');
   const mk = (path, q={}, cookies=[], headers={}) => ({ rawPath: path, queryStringParameters: q, cookies, headers: {'x-forwarded-host':'www.staging.example.com', ...headers}, requestContext:{http:{method:'GET'}} });
 
@@ -72,6 +73,12 @@ function ev(uri, opts={}) {
   const state = loc.searchParams.get('state');
   const stateCookie = r.cookies[0];
   assert(stateCookie.startsWith('__gate_state='+state+'.'));
+  assert.strictEqual(loc.searchParams.get('code_challenge_method'), 'S256', 'the authorize request must carry a PKCE S256 challenge');
+  const verifier = stateCookie.split(';')[0].split('=')[1].split('.')[2];
+  assert(/^[A-Za-z0-9_-]{43,128}$/.test(verifier), 'the PKCE verifier rides in the state cookie');
+  assert.strictEqual(loc.searchParams.get('code_challenge'), crypto.createHash('sha256').update(verifier).digest('base64url'), 'the challenge is the S256 of the stored verifier');
+  assert(stateCookie.includes('HttpOnly'), 'the verifier cookie must be HttpOnly');
+  assert(!loc.search.includes(verifier), 'the verifier never goes to the authorize endpoint');
   assert(stateCookie.includes('Path=/_auth/'));
   r = await login.handler(mk('/_auth/login', {}, [], {'x-forwarded-host':'evil.com'}));
   assert.strictEqual(new URL(r.headers.location).searchParams.get('redirect_uri'), 'https://www.staging.example.com/_auth/callback');
@@ -82,9 +89,12 @@ function ev(uri, opts={}) {
   }
   r = await login.handler(mk('/_auth/callback', {code:'c', state:'wrong'}, [stateCookie.split(';')[0]]));
   assert.strictEqual(r.statusCode, 400);
+  const withoutVerifier = stateCookie.split(';')[0].split('.').slice(0, 2).join('.');
+  r = await login.handler(mk('/_auth/callback', {code:'c', state}, [withoutVerifier]));
+  assert.strictEqual(r.statusCode, 400, 'a state cookie without a PKCE verifier is refused before any token exchange');
   const idPayload = Buffer.from(JSON.stringify({iss: process.env.COGNITO_ISSUER, aud:'cid', token_use:'id', exp: Math.floor(Date.now()/1000)+600, email:'me@example.com'})).toString('base64url');
-  let capturedBody, capturedAuth;
-  global.fetch = async (url, init) => { capturedBody = init.body; capturedAuth = init.headers.authorization; return { ok: true, status: 200, json: async () => ({ id_token: `h.${idPayload}.s` }) }; };
+  let capturedBody, capturedHeaders;
+  global.fetch = async (url, init) => { capturedBody = init.body; capturedHeaders = init.headers; return { ok: true, status: 200, json: async () => ({ id_token: `h.${idPayload}.s` }) }; };
   const logged = [];
   const realLog = console.log;
   console.log = (...args) => { logged.push(args.join(' ')); };
@@ -101,7 +111,12 @@ function ev(uri, opts={}) {
     'a sign-in logs one JSON line with the viewer address and user agent',
   );
   assert.strictEqual(r.headers.location, 'https://www.staging.example.com/cars/12?x=1');
-  assert.strictEqual(capturedAuth, 'Basic ' + Buffer.from('cid:secret').toString('base64'));
+  assert(!Object.keys(capturedHeaders).some((h) => h.toLowerCase() === 'authorization'), 'a public client sends no Basic header');
+  const tokenForm = new URLSearchParams(capturedBody);
+  assert.strictEqual(tokenForm.get('code_verifier'), verifier, 'the token exchange sends the stored PKCE verifier');
+  assert.strictEqual(tokenForm.get('client_id'), 'cid', 'the token exchange names the public client');
+  assert.strictEqual(tokenForm.get('client_secret'), null, 'no client secret exists to send');
+  assert.deepStrictEqual(ssmCalls.map((c) => c.Name), ['/k'], 'the login Lambda reads only the signing key');
   assert(capturedBody.includes('redirect_uri=https%3A%2F%2Fwww.staging.example.com%2F_auth%2Fcallback'));
   const set = Object.fromEntries(r.cookies.map(c => [c.split('=')[0], c]));
   assert(set['__gate_state'].includes('Max-Age=0'));
@@ -189,6 +204,15 @@ function ev(uri, opts={}) {
   assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(wrongResource)})), {isAuthorized:false}, 'wrong resource denied');
 
   assert.deepStrictEqual(await auth.handler(areq({})), {isAuthorized:false}, 'no credentials denied');
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    const direct = {
+      routeKey: '$default',
+      rawPath: '/api/workspaces',
+      requestContext: {domainName: 'abcdef1234.execute-api.us-west-2.amazonaws.com', http: {method, path: '/api/workspaces'}},
+      headers: {host: 'abcdef1234.execute-api.us-west-2.amazonaws.com', 'user-agent': 'curl/8'},
+    };
+    assert.deepStrictEqual(await auth.handler(direct), {isAuthorized:false}, `a direct execute-api ${method} with no session cookie and no origin header is refused`);
+  }
   assert.deepStrictEqual(await auth.handler(areq({cookies: gateCookies(good).slice(0, 2)})), {isAuthorized:false}, 'missing key pair id denied');
   assert.deepStrictEqual(await auth.handler(areq({cookies: ['CloudFront-Policy=!!!','CloudFront-Signature=!!!','CloudFront-Key-Pair-Id=KPUB1']})), {isAuthorized:false}, 'garbage cookies denied');
 
@@ -216,4 +240,6 @@ function ev(uri, opts={}) {
 
   await require('./environment_size.js')();
   await require('./confirm_user.js')();
+  await require('./keygen.js')();
+  await require('./state_secrets.js')();
 })().catch(e => { console.error(e); process.exit(1); });

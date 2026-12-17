@@ -1,5 +1,5 @@
 variable "product" {
-  description = "Short product key, for example \"stup\" or \"flag\", matching the tenant-foundation product. It goes into the description of the webhook endpoint and the portal configuration, and into the managed_by metadata on every Stripe object. Lowercase letters and digits only."
+  description = "Short product key, for example \"stup\" or \"flag\", matching the tenant-foundation product. It goes into the description of the portal configuration, and into the managed_by metadata on every Stripe object. Lowercase letters and digits only."
   type        = string
 
   validation {
@@ -29,68 +29,39 @@ variable "stripe_account_id" {
 }
 
 variable "live_mode" {
-  description = "Whether the provider's key is a live-mode key. False for staging (a test-mode key), true for production. The webhook endpoint fails its postcondition when the mode Stripe reports differs, so a live key cannot slip into staging or a test key into production."
+  description = "Whether the provider's key is a live-mode key. False for staging (a test-mode key), true for production. Every Stripe object the module manages fails its postcondition when the mode Stripe reports differs, so a live key cannot slip into staging or a test key into production."
   type        = bool
   default     = false
 }
 
 variable "stripe_webhook_url" {
-  description = "URL the Stripe webhook endpoint posts to. Pass tenant-foundation's stripe_webhook_url output, so the route stays the shared /billing/stripe/webhook."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. The module no longer manages the webhook endpoint, because the Stripe provider keeps its signing secret in Terraform state. Register tenant-foundation's stripe_webhook_url in the Stripe dashboard instead. A non-null value raises a check warning."
   type        = string
-
-  validation {
-    condition     = can(regex("^https://[^\\s/]+(/[^\\s]*)?$", var.stripe_webhook_url))
-    error_message = "stripe_webhook_url must be an https URL. Pass tenant-foundation's stripe_webhook_url output, which is null until its api_base_url is set."
-  }
+  default     = null
 }
 
 variable "stripe_webhook_secret_parameter_name" {
-  description = "Name of the SSM SecureString that holds the webhook signing secret. Pass tenant-foundation's stripe_webhook_secret_parameter_name output; tenant-foundation creates the parameter and this module only writes its value."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. The module no longer writes the webhook signing secret; put it out of band into the parameter tenant-foundation's stripe_webhook_secret_parameter_name output names. A non-null value raises a check warning."
   type        = string
-
-  validation {
-    condition     = can(regex("^/[A-Za-z0-9_./-]{1,1000}[A-Za-z0-9_.-]$", var.stripe_webhook_secret_parameter_name))
-    error_message = "stripe_webhook_secret_parameter_name must be a hierarchical SSM name starting with /, not ending with /."
-  }
+  default     = null
 }
 
 variable "write_webhook_secret" {
-  description = "Whether to write the signing secret Stripe returns when it creates the webhook endpoint into stripe_webhook_secret_parameter_name. Stripe returns the secret only at creation, so set false for an endpoint adopted with an import block and put its secret out of band instead."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. The module no longer writes the webhook signing secret. A non-null value raises a check warning."
   type        = bool
-  default     = true
+  default     = null
 }
 
 variable "webhook_events" {
-  description = "Event types the webhook endpoint subscribes to. The default is exactly what webbpulse.integrations.stripe handles: checkout completion, the subscription lifecycle and failed invoice payments."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. Subscribe the dashboard-registered endpoint to checkout.session.completed, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted and invoice.payment_failed, which is what webbpulse.integrations.stripe handles. A non-null value raises a check warning."
   type        = list(string)
-  default = [
-    "checkout.session.completed",
-    "customer.subscription.created",
-    "customer.subscription.updated",
-    "customer.subscription.deleted",
-    "invoice.payment_failed",
-  ]
-
-  validation {
-    condition     = length(var.webhook_events) > 0 && length(var.webhook_events) == length(distinct(var.webhook_events))
-    error_message = "webhook_events must list at least one event type, each once."
-  }
-
-  validation {
-    condition     = alltrue([for event in var.webhook_events : can(regex("^[a-z_]+(\\.[a-z_]+)+$", event))])
-    error_message = "Each webhook_events entry must be a concrete Stripe event type such as \"invoice.paid\". The \"*\" wildcard is refused: the handler would receive events it does not expect."
-  }
+  default     = null
 }
 
 variable "webhook_api_version" {
-  description = "Stripe API version events are rendered in for this endpoint, for example \"2026-11-17.clover\". Set it to the STRIPE_API_VERSION the app pins. Null uses the account's default version. Changing it replaces the endpoint, which issues a new signing secret."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. Set the dashboard-registered endpoint's API version to the STRIPE_API_VERSION the app pins. A non-null value raises a check warning."
   type        = string
   default     = null
-
-  validation {
-    condition     = var.webhook_api_version == null || can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}(\\.[a-z]+)?$", coalesce(var.webhook_api_version, "2000-01-01")))
-    error_message = "webhook_api_version must look like 2026-11-17 or 2026-11-17.clover, or be null."
-  }
 }
 
 variable "products" {

@@ -47,4 +47,11 @@ resource "stripe_billing_portal_configuration" "this" {
       products                = var.portal.plan_switching.enabled ? local.plan_switching_products : null
     }
   }
+
+  lifecycle {
+    postcondition {
+      condition     = self.livemode == var.live_mode
+      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
+    }
+  }
 }

@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.10"
+  required_version = ">= 1.11"
 
   required_providers {
     aws = {
@@ -14,12 +14,7 @@ terraform {
 
     random = {
       source  = "hashicorp/random"
-      version = ">= 3.0"
-    }
-
-    tls = {
-      source  = "hashicorp/tls"
-      version = ">= 4.0"
+      version = ">= 3.7"
     }
   }
 }

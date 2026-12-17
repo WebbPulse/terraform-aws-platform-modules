@@ -270,7 +270,7 @@ variable "viewer_request_function_arn" {
 }
 
 variable "access_gate" {
-  description = "Outputs of a staging-access-gate module instance, minus the origin verification header value, which is a separate input. When set, the distribution gains the login origin, an ordered behavior for the auth path pattern, an unsigned behavior for the SPA shell, trusted_key_groups on the default behavior, and the gate's viewer-request function on every behavior. It also maps 403 to the gate's sign-in-required page on the login origin instead of the SPA shell, drops 403 from the SPA fallback, and grants CloudFront s3:ListBucket so a missing key is a 404 that still falls back to the shell. session_required_path defaults to <auth_path_pattern without its trailing *>session-required, which is what the gate's session_required_path output holds. sign_spa_shell, false by default, also puts trusted_key_groups on the SPA shell behavior, so CloudFront verifies the session cookie's signature there as well instead of the gate function only reading the policy's expiry; a viewer without a valid session then gets the sign-in-required page instead of a 302 to login. The api_origin_domain_name, api_path_pattern and origin_verify_header_name members are optional and null by default: leave them null and the frontend calls the API directly at its own hostname, which is the shape the gate's authorizer is built for. Set all three to also proxy the API through this distribution; see the api_origin_domain_name note below. The secret is kept out of this object on purpose: an object with one sensitive member is sensitive as a whole at the module boundary, which would redact every path pattern, origin id and TTL read out of it and make the distribution plan a spurious in-place update where only the sensitivity marks differ."
+  description = "Outputs of a staging-access-gate module instance. When set, the distribution gains the login origin, an ordered behavior for the auth path pattern, an unsigned behavior for the SPA shell, trusted_key_groups on the default behavior, and the gate's viewer-request function on every behavior. It also maps 403 to the gate's sign-in-required page on the login origin instead of the SPA shell, drops 403 from the SPA fallback, and grants CloudFront s3:ListBucket so a missing key is a 404 that still falls back to the shell. session_required_path defaults to <auth_path_pattern without its trailing *>session-required, which is what the gate's session_required_path output holds. sign_spa_shell, false by default, also puts trusted_key_groups on the SPA shell behavior, so CloudFront verifies the session cookie's signature there as well instead of the gate function only reading the policy's expiry; a viewer without a valid session then gets the sign-in-required page instead of a 302 to login. The api_origin_domain_name, api_path_pattern and origin_verify_header_name members are optional and null by default: leave them null and the frontend calls the API directly at its own hostname, which is the shape the gate's authorizer is built for. Set all three to also proxy the API through this distribution. The API behavior requires the gate's signed cookie and forwards it, which is what the authorizer admits the request on; since 2.83.0 no origin verification header is sent, and origin_verify_header_name is accepted only so existing callers still plan."
   type = object({
     key_group_id                                           = string
     viewer_request_function_arn                            = string
@@ -355,16 +355,11 @@ variable "public_paths" {
 }
 
 variable "access_gate_origin_verify_header_value" {
-  description = "Value of the origin verification header CloudFront sends to the API origin, normally module.gate.origin_verify_header_value. Required only in proxy mode, that is when access_gate sets api_origin_domain_name; ignored otherwise. It is a top-level input rather than a member of access_gate so that its sensitive mark stays on this one value instead of spreading to every attribute of the object."
+  description = "Deprecated and ignored since 2.83.0; removed in a later release. CloudFront no longer adds an origin verification header to the API origin, so no secret passes through this module or its state. The gate's authorizer admits proxied API requests on the CloudFront session cookie the API behavior already requires. A non-null value raises a check warning."
   type        = string
   default     = null
   sensitive   = true
   nullable    = true
-
-  validation {
-    condition     = var.access_gate == null || var.access_gate.api_origin_domain_name == null || var.access_gate_origin_verify_header_value != null
-    error_message = "access_gate_origin_verify_header_value is required when access_gate sets api_origin_domain_name: the API origin needs the header the gate's authorizer checks."
-  }
 }
 
 variable "create_dns_records" {

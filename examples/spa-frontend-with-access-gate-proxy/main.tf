@@ -142,8 +142,6 @@ module "frontend" {
     origin_verify_header_name = module.gate[0].origin_verify_header_name
   } : null
 
-  access_gate_origin_verify_header_value = one(module.gate[*].origin_verify_header_value)
-
   create_dns_records = true
   zone_id            = aws_route53_zone.staging.zone_id
   dns_records = {

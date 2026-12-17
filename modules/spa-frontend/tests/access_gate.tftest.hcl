@@ -334,7 +334,7 @@ run "the_shell_behavior_inherits_the_top_level_policies_when_index_cache_policie
   }
 }
 
-run "proxy_mode_adds_the_api_origin_its_behavior_and_the_verification_header" {
+run "proxy_mode_adds_the_api_origin_and_its_behavior_without_a_secret_header" {
   command = plan
 
   variables {
@@ -351,8 +351,6 @@ run "proxy_mode_adds_the_api_origin_its_behavior_and_the_verification_header" {
       api_path_pattern          = "/api/*"
       origin_verify_header_name = "x-origin-verify"
     }
-
-    access_gate_origin_verify_header_value = "example-origin-verify-value"
   }
 
   assert {
@@ -368,10 +366,10 @@ run "proxy_mode_adds_the_api_origin_its_behavior_and_the_verification_header" {
   }
 
   assert {
-    condition = one(one([
+    condition = length(one([
       for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"
-    ]).custom_header).name == "x-origin-verify"
-    error_message = "The API origin must carry the origin verification header, because the gate's HTTP API authorizer admits only requests bearing it and would otherwise refuse everything CloudFront proxies."
+    ]).custom_header) == 0
+    error_message = "The API origin must carry no custom header. A header value configured on the distribution is stored in Terraform state; the authorizer admits proxied requests on the session cookie the API behavior requires instead (PLAT-618)."
   }
 
   assert {
@@ -483,14 +481,12 @@ run "an_api_origin_id_that_collides_with_the_login_origin_is_rejected" {
       origin_verify_header_name = "x-origin-verify"
       api_origin_id             = "access-gate-login"
     }
-
-    access_gate_origin_verify_header_value = "example-origin-verify-value"
   }
 
   expect_failures = [var.access_gate]
 }
 
-run "proxy_mode_without_the_origin_verify_value_is_rejected" {
+run "proxy_mode_needs_no_origin_verify_value" {
   command = plan
 
   variables {
@@ -509,7 +505,41 @@ run "proxy_mode_without_the_origin_verify_value_is_rejected" {
     }
   }
 
-  expect_failures = [var.access_gate_origin_verify_header_value]
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[1].origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+    error_message = "The API behavior must forward every viewer header and cookie except Host, so the session cookie reaches the authorizer that now admits proxied requests on it."
+  }
+}
+
+run "a_leftover_origin_verify_value_is_ignored_with_a_warning" {
+  command = plan
+
+  variables {
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+
+      api_origin_domain_name    = "abcdef1234.execute-api.us-west-2.amazonaws.com"
+      api_path_pattern          = "/api/*"
+      origin_verify_header_name = "x-origin-verify"
+    }
+
+    access_gate_origin_verify_header_value = "example-origin-verify-value"
+  }
+
+  assert {
+    condition = length(one([
+      for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"
+    ]).custom_header) == 0
+    error_message = "A value still passed in must be ignored: it must not reach the distribution, where it would be stored in state."
+  }
+
+  expect_failures = [check.deprecated_origin_verify_header_value_is_unset]
 }
 
 run "an_index_cache_mode_that_is_not_one_of_the_two_models_is_rejected" {

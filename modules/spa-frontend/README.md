@@ -64,7 +64,7 @@ module "frontend" {
 | `viewer_request_function_arn` | Existing CloudFront Function for the default behavior | `null` |
 | `viewer_request_function` | Build the viewer-request function here from a `canonical_host`; see Gotchas | `null` |
 | `access_gate` | staging-access-gate outputs; wires the gate into this distribution | `null` |
-| `access_gate_origin_verify_header_value` | The gate's origin verification header value, sensitive | `null` |
+| `access_gate_origin_verify_header_value` | Deprecated and ignored since 2.83.0; a non-null value plans with a check warning | `null` |
 | `public_paths` | Path patterns served anonymously past the access gate; see Gotchas | `[]` |
 | `create_dns_records` | Create alias records for `dns_records` in `zone_id` | `false` |
 | `zone_id` | Route 53 hosted zone receiving the alias records | `null` |
@@ -299,9 +299,10 @@ module's sends `DENY`, no `X-XSS-Protection` and the CSP.
   404 that falls back to the SPA shell.
 - `api_origin_domain_name`, `api_path_pattern` and `origin_verify_header_name` go together. Set all
   three for proxy mode or none of them, otherwise the plan fails validation.
-- `access_gate_origin_verify_header_value` is a top-level sensitive input, not a member of
-  `access_gate`, because one sensitive member would mark the whole object and make the distribution
-  plan a spurious in-place update.
+- Since 2.83.0 proxy mode sends no origin verification header, so no secret is in this module's
+  state. The API behavior requires the gate's signed cookie and forwards it, and the gate's
+  authorizer admits the request on that cookie. `access_gate_origin_verify_header_value` is ignored
+  and removed in a later release.
 - With `access_gate` set, `viewer_request_function_arn` is ignored: the gate's function takes the
   slot and must wrap the consumer's handler.
 - `acm_certificate_arn` must be in us-east-1 and is required whenever `aliases` is non-empty.

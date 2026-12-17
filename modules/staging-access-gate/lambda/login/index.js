@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { SSMClient, GetParametersCommand } = require('@aws-sdk/client-ssm');
+const { SSMClient, GetParameterCommand } = require('@aws-sdk/client-ssm');
 
 const env = process.env;
 const AUTH_PREFIX = env.AUTH_PREFIX || '/_auth/';
@@ -16,19 +16,22 @@ const BOUNCE_MS = 15000;
 const ssm = new SSMClient({});
 let secretsPromise;
 
-/** Reads the signing key and Cognito client secret from SSM once per execution environment. */
+/**
+ * Reads the cookie signing key from SSM once per execution environment.
+ *
+ * @returns {Promise<{ signingKey: string }>} The PEM private key the keygen Lambda wrote.
+ * @throws {Error} When the parameter is missing or empty.
+ */
 function secrets() {
   if (!secretsPromise) {
     secretsPromise = ssm
-      .send(new GetParametersCommand({ Names: [env.SIGNING_KEY_PARAM, env.CLIENT_SECRET_PARAM], WithDecryption: true }))
+      .send(new GetParameterCommand({ Name: env.SIGNING_KEY_PARAM, WithDecryption: true }))
       .then((r) => {
-        const byName = Object.fromEntries((r.Parameters || []).map((p) => [p.Name, p.Value]));
-        const signingKey = byName[env.SIGNING_KEY_PARAM];
-        const clientSecret = byName[env.CLIENT_SECRET_PARAM];
-        if (!signingKey || !clientSecret) {
-          throw new Error(`missing SSM parameters: ${(r.InvalidParameters || []).join(', ')}`);
+        const signingKey = r.Parameter && r.Parameter.Value;
+        if (!signingKey) {
+          throw new Error(`missing SSM parameter: ${env.SIGNING_KEY_PARAM}`);
         }
-        return { signingKey, clientSecret };
+        return { signingKey };
       })
       .catch((err) => {
         secretsPromise = undefined;
@@ -36,6 +39,33 @@ function secrets() {
       });
   }
   return secretsPromise;
+}
+
+/**
+ * Creates a PKCE verifier and its S256 challenge.
+ *
+ * @returns {{ verifier: string, challenge: string }} A 43 character base64url verifier and the
+ *   base64url SHA-256 of it.
+ */
+function pkcePair() {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url');
+  return { verifier, challenge };
+}
+
+/**
+ * Splits the state cookie into its state, next target and PKCE verifier.
+ *
+ * @param {string} stored The raw __gate_state cookie value, `<state>.<b64url next>.<verifier>`.
+ * @returns {{ state: string, next: string, verifier: string }} Empty strings for anything absent;
+ *   next falls back to the site root.
+ */
+function parseStateCookie(stored) {
+  const parts = String(stored || '').split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[2]) {
+    return { state: '', next: '/', verifier: '' };
+  }
+  return { state: parts[0], next: safeNext(fromB64url(parts[1])), verifier: parts[2] };
 }
 
 /** Encodes to CloudFront's URL-safe base64 alphabet. */
@@ -267,11 +297,18 @@ function signedCookies(signingKey) {
   ];
 }
 
-/** Starts sign-in: stores the state and next target in a short-lived cookie and redirects to Cognito. */
+/**
+ * Starts sign-in: stores the state, next target and PKCE verifier in a short-lived
+ * HttpOnly cookie and redirects to Cognito with the S256 challenge.
+ *
+ * @param {object} event The payload 2.0 Lambda function URL event.
+ * @returns {object} A 302 to the Cognito authorize endpoint.
+ */
 function login(event) {
   const host = viewerHost(event);
   const next = safeNext((event.queryStringParameters || {}).next);
   const state = crypto.randomBytes(24).toString('base64url');
+  const { verifier, challenge } = pkcePair();
   const redirectUri = `https://${host}${AUTH_PREFIX}callback`;
 
   const authorize = new URL(`${env.COGNITO_DOMAIN}/oauth2/authorize`);
@@ -280,8 +317,10 @@ function login(event) {
   authorize.searchParams.set('scope', 'openid email');
   authorize.searchParams.set('redirect_uri', redirectUri);
   authorize.searchParams.set('state', state);
+  authorize.searchParams.set('code_challenge', challenge);
+  authorize.searchParams.set('code_challenge_method', 'S256');
 
-  const stateCookie = cookie(STATE_COOKIE, `${state}.${b64url(next)}`, { path: AUTH_PREFIX, maxAge: 600 });
+  const stateCookie = cookie(STATE_COOKIE, `${state}.${b64url(next)}.${verifier}`, { path: AUTH_PREFIX, maxAge: 600 });
   return redirect(authorize.toString(), [stateCookie, ...evictedParentCookies(event)]);
 }
 
@@ -295,8 +334,12 @@ function decodeJwtPayload(token) {
 }
 
 /**
- * Completes sign-in: checks state, exchanges the code for tokens, validates the
- * id token claims and the email allow list, then issues the signed cookies.
+ * Completes sign-in: checks state, exchanges the code and PKCE verifier for tokens
+ * as a public client, validates the id token claims and the email allow list, then
+ * issues the signed cookies.
+ *
+ * @param {object} event The payload 2.0 Lambda function URL event.
+ * @returns {Promise<object>} A redirect carrying the session cookies, or an error page.
  */
 async function callback(event) {
   const host = viewerHost(event);
@@ -308,27 +351,24 @@ async function callback(event) {
     return respond(400, page('Sign-in failed', `Cognito reported: ${escapeHtml(query.error_description || query.error)}. <a href="${AUTH_PREFIX}login">Try again</a>.`), { cookies: [clearState] });
   }
 
-  const stored = cookies[STATE_COOKIE] || '';
-  const dot = stored.indexOf('.');
-  const expectedState = dot > 0 ? stored.slice(0, dot) : '';
-  const next = dot > 0 ? safeNext(fromB64url(stored.slice(dot + 1))) : '/';
+  const { state: expectedState, next, verifier } = parseStateCookie(cookies[STATE_COOKIE]);
 
-  if (!query.code || !query.state || !expectedState || !timingSafeEqualStrings(query.state, expectedState)) {
+  if (!query.code || !query.state || !expectedState || !verifier || !timingSafeEqualStrings(query.state, expectedState)) {
     return respond(400, page('Sign-in expired', `The sign-in attempt did not match this browser session. <a href="${AUTH_PREFIX}login">Start again</a>.`), { cookies: [clearState] });
   }
 
-  const { signingKey, clientSecret } = await secrets();
-  const basic = Buffer.from(`${env.CLIENT_ID}:${clientSecret}`, 'utf8').toString('base64');
+  const { signingKey } = await secrets();
   const form = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: env.CLIENT_ID,
     code: query.code,
+    code_verifier: verifier,
     redirect_uri: `https://${host}${AUTH_PREFIX}callback`,
   });
 
   const tokenResponse = await fetch(`${env.COGNITO_DOMAIN}/oauth2/token`, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` },
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: form.toString(),
   });
 

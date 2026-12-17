@@ -44,9 +44,6 @@ module "stripe_billing" {
   stripe_account_id = "acct_1UkxmoI383NKypyv"
   live_mode         = false
 
-  stripe_webhook_url                   = module.tenant_foundation.stripe_webhook_url
-  stripe_webhook_secret_parameter_name = module.tenant_foundation.stripe_webhook_secret_parameter_name
-
   products = {
     pro = {
       name               = "Flagvane Pro"
@@ -98,11 +95,6 @@ module "stripe_billing" {
 output "price_lookup_keys" {
   description = "Lookup keys the app resolves prices by."
   value       = module.stripe_billing.price_lookup_keys
-}
-
-output "webhook_endpoint_id" {
-  description = "Id of the Stripe webhook endpoint."
-  value       = module.stripe_billing.webhook_endpoint_id
 }
 
 output "portal_configuration_id" {
