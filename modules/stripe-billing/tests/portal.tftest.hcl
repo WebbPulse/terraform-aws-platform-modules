@@ -90,6 +90,46 @@ run "plan_switching_offers_each_products_active_recurring_prices" {
   }
 }
 
+run "plan_switching_products_default_to_a_fixed_quantity" {
+  command = apply
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled  = true
+        products = ["pro", "team"]
+      }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for entry in stripe_billing_portal_configuration.this[0].features.subscription_update.products : !entry.adjustable_quantity.enabled])
+    error_message = "Every plan-switching product must default to a quantity customers cannot adjust."
+  }
+}
+
+run "adjustable_quantity_passes_through_to_each_product" {
+  command = apply
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled             = true
+        products            = ["pro", "team"]
+        adjustable_quantity = { enabled = true, minimum = 1, maximum = 50 }
+      }
+    }
+  }
+
+  assert {
+    condition = [for entry in stripe_billing_portal_configuration.this[0].features.subscription_update.products : entry.adjustable_quantity] == [
+      { enabled = true, minimum = 1, maximum = 50 },
+      { enabled = true, minimum = 1, maximum = 50 },
+    ]
+    error_message = "adjustable_quantity must reach every plan-switching product with its minimum and maximum."
+  }
+}
+
 run "the_tax_rate_passes_through" {
   command = plan
 
@@ -133,4 +173,52 @@ run "a_tax_rate_over_100_percent_is_refused" {
   }
 
   expect_failures = [var.tax_rates]
+}
+
+run "an_adjustable_quantity_minimum_above_its_maximum_is_refused" {
+  command = plan
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled             = true
+        products            = ["pro"]
+        adjustable_quantity = { enabled = true, minimum = 10, maximum = 5 }
+      }
+    }
+  }
+
+  expect_failures = [var.portal]
+}
+
+run "a_negative_adjustable_quantity_minimum_is_refused" {
+  command = plan
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled             = true
+        products            = ["pro"]
+        adjustable_quantity = { enabled = true, minimum = -1 }
+      }
+    }
+  }
+
+  expect_failures = [var.portal]
+}
+
+run "a_fractional_adjustable_quantity_maximum_is_refused" {
+  command = plan
+
+  variables {
+    portal = {
+      plan_switching = {
+        enabled             = true
+        products            = ["pro"]
+        adjustable_quantity = { enabled = true, maximum = 2.5 }
+      }
+    }
+  }
+
+  expect_failures = [var.portal]
 }

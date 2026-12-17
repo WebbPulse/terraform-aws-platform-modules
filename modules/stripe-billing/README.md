@@ -20,8 +20,13 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/str
 ## Usage
 
 ```hcl
+ephemeral "aws_ssm_parameter" "stripe_terraform_key" {
+  arn             = "arn:aws:ssm:us-west-2:111122223333:parameter/flag/stripe/terraform-api-key"
+  with_decryption = true
+}
+
 provider "stripe" {
-  api_key = var.stripe_api_key
+  api_key = ephemeral.aws_ssm_parameter.stripe_terraform_key.value
 }
 
 module "tenant_foundation" {
@@ -74,11 +79,63 @@ module "stripe_billing" {
   portal = {
     headline           = "Manage your Flagvane subscription"
     default_return_url = "https://app.staging.example.com/settings/billing"
+    plan_switching = {
+      enabled             = true
+      products            = ["pro"]
+      allowed_updates     = ["price"]
+      adjustable_quantity = { enabled = false }
+    }
   }
 }
 ```
 
 `examples/stripe-billing-basic` is the same wiring end to end.
+
+### Gating an environment
+
+Gate the module with `count` on the call, so production stays off until its Stripe account is
+activated and its key is in SSM. The module has no `enabled` input of its own:
+
+```hcl
+variable "stripe_billing_enabled" {
+  description = "Whether this environment manages its Stripe account; false until the account is activated."
+  type        = bool
+  default     = false
+}
+
+ephemeral "aws_ssm_parameter" "stripe_terraform_key" {
+  count = var.stripe_billing_enabled ? 1 : 0
+
+  arn             = "arn:aws:ssm:us-west-2:111122223333:parameter/flag/stripe/terraform-api-key"
+  with_decryption = true
+}
+
+provider "stripe" {
+  api_key = one(ephemeral.aws_ssm_parameter.stripe_terraform_key[*].value)
+}
+
+module "stripe_billing" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
+  version = "~> 2.86"
+  count   = var.stripe_billing_enabled ? 1 : 0
+
+  # ...
+}
+```
+
+When billing is off the run reads no parameter and declares no Stripe objects, so a missing
+parameter cannot fail the plan. Read outputs through `one(module.stripe_billing[*].price_ids)` so
+they are null while billing is off. Spanwake's `infra/stripe.tf` is a working example.
+
+### Portal quantities
+
+`portal.plan_switching.allowed_updates` decides what a customer may change when switching plans,
+and `portal.plan_switching.adjustable_quantity` decides whether they may change each listed
+product's quantity in the portal, between an optional `minimum` and `maximum`. It applies to every
+product in `plan_switching.products` and defaults to `{ enabled = false }`, because a per-seat
+quantity syncs from the app's membership, not from the portal. Before 2.86.0 the module sent no
+`adjustable_quantity`, so a portal imported with it enabled kept it; upgrading turns it off unless
+the call sets `adjustable_quantity = { enabled = true }`.
 
 ## Keys
 
@@ -87,7 +144,7 @@ account's standard secret key:
 
 | Key | Mode | Used by | Lives in |
 | --- | --- | --- | --- |
-| Terraform key | test for staging, live for production | the `stripe` provider | the product's 1Password vault, then the workspace's sensitive `stripe_api_key` variable or a Secrets Manager secret the run reads |
+| Terraform key | test for staging, live for production | the `stripe` provider | the product's 1Password vault, then an SSM SecureString at `/<product>/stripe/terraform-api-key` in the environment's account, read with `ephemeral "aws_ssm_parameter"` |
 | Runtime key | same as the environment | `webbpulse.integrations.stripe` in the app | the product's 1Password vault, then `STRIPE_API_KEY` in the product's `app` secret |
 
 The Terraform key is a restricted key with write access to Products, Prices, Billing meters,
@@ -102,13 +159,27 @@ never echoed, never in shell history and never in the repo:
 
 ```sh
 op read 'op://<Vault>/<Item>/credential' |
-  aws secretsmanager put-secret-value --secret-id <id> --secret-string file:///dev/stdin
+  aws ssm put-parameter --name /<product>/stripe/terraform-api-key --type SecureString \
+    --overwrite --value file:///dev/stdin
 ```
 
-For the runtime key, `<id>` is the product's `app` secret, whose `STRIPE_API_KEY` field is
-operator-owned (see `app-secrets`). For the Terraform key, put it in the workspace's sensitive
-variable the same way through the control plane's variable API, or in a Secrets Manager secret the
-run reads with an ephemeral resource. Never paste a key into a terminal, a ticket or a chat.
+The Terraform key goes into an SSM SecureString encrypted with the default `aws/ssm` key, and the
+provider reads it through `ephemeral "aws_ssm_parameter"`, as the usage above shows. That is the one
+supported path, because it is the only one a control-plane speculative PR plan can read with no
+Platform change: the plan role's `ReadOnlyAccess` includes `ssm:GetParameter` and the `aws/ssm`
+decrypt, and an ephemeral value never lands in state or a plan file. The alternatives:
+
+- A sensitive workspace variable works, but puts the key in the state of whoever sets the
+  variable (Platform's, when WebbPulse-Platform manages the workspace's variables).
+- A Secrets Manager secret fails a speculative plan: `ReadOnlyAccess` has no
+  `secretsmanager:GetSecretValue`, and the plane only reads the secrets listed in the workspace's
+  `plan_secret_arns` (`webbpulse_plan_secret_names` in WebbPulse-Platform). Use it only after
+  adding the secret there.
+
+For the runtime key, the same `op read` pipes into
+`aws secretsmanager put-secret-value --secret-id <id> --secret-string file:///dev/stdin`, where
+`<id>` is the product's `app` secret, whose `STRIPE_API_KEY` field is operator-owned (see
+`app-secrets`). Never paste a key into a terminal, a ticket or a chat.
 
 `stripe_account_id` names the account the key belongs to. With a per-account restricted key the
 key already decides the account. With an organization key, also set the provider's

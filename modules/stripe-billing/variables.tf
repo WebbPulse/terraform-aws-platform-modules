@@ -329,6 +329,9 @@ variable "portal" {
       none or create_prorations, and the cancellation reasons offered (empty asks none).
     - plan_switching: whether customers may switch between the listed products' prices; each
       product key offers every active recurring price of that product. Up to 10 products.
+      adjustable_quantity sets whether customers may change the quantity of each listed product in
+      the portal, between minimum and maximum when they are set. It defaults to disabled, because
+      per-seat quantities sync from the app, not from the portal.
     - login_page: whether Stripe hosts a shareable portal login page.
   EOT
   type = object({
@@ -350,6 +353,11 @@ variable "portal" {
       products           = optional(list(string), [])
       allowed_updates    = optional(list(string), ["price"])
       proration_behavior = optional(string, "create_prorations")
+      adjustable_quantity = optional(object({
+        enabled = bool
+        minimum = optional(number)
+        maximum = optional(number)
+      }), { enabled = false })
     }), {})
     login_page = optional(bool, false)
   })
@@ -388,6 +396,14 @@ variable "portal" {
   validation {
     condition     = var.portal == null || (length(setsubtract(try(var.portal.plan_switching.allowed_updates, []), ["price", "quantity", "promotion_code"])) == 0 && contains(["none", "create_prorations", "always_invoice"], try(var.portal.plan_switching.proration_behavior, "")))
     error_message = "portal.plan_switching.allowed_updates may list price, quantity and promotion_code, and its proration_behavior must be none, create_prorations or always_invoice."
+  }
+
+  validation {
+    condition = var.portal == null || (
+      alltrue([for bound in [try(var.portal.plan_switching.adjustable_quantity.minimum, null), try(var.portal.plan_switching.adjustable_quantity.maximum, null)] : bound >= 0 && floor(bound) == bound if bound != null]) &&
+      try(var.portal.plan_switching.adjustable_quantity.minimum <= var.portal.plan_switching.adjustable_quantity.maximum, true)
+    )
+    error_message = "portal.plan_switching.adjustable_quantity minimum and maximum must be whole numbers of 0 or more, with minimum no greater than maximum."
   }
 }
 
