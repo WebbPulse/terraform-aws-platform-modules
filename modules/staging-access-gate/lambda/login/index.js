@@ -9,7 +9,7 @@ const SESSION_SECONDS = parseInt(env.SESSION_SECONDS || '43200', 10);
 const ALLOWED_HOSTS = new Set((env.ALLOWED_HOSTS || env.SITE_HOST).split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
 const ALLOWED_EMAILS = new Set((env.ALLOWED_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
 const STATE_COOKIE = '__gate_state';
-const SESSION_COOKIES = ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id'];
+const SESSION_COOKIES = ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id', 'CloudFront-Hash-Algorithm'];
 const BOUNCE_KEY = '__gate_bounce';
 const BOUNCE_MS = 15000;
 
@@ -251,8 +251,8 @@ function cookieValues(event) {
 
 /**
  * True when the request carries CloudFront session cookies this gate did not
- * issue: a Key-Pair-Id other than its own, or a second value for any of the three
- * names. That is a gate on a parent domain, for example production at
+ * issue: a Key-Pair-Id other than its own, or a second value for any of the session
+ * cookie names. That is a gate on a parent domain, for example production at
  * app.example.com seen from staging.app.example.com. CloudFront refuses every
  * request that carries two sets, so this gate's own cookies cannot work beside them.
  */
@@ -265,7 +265,7 @@ function foreignSessionPresent(event) {
 }
 
 /**
- * Returns Set-Cookie values that expire the three session cookies on every parent
+ * Returns Set-Cookie values that expire the session cookies on every parent
  * domain when a foreign set is present, and nothing otherwise. This signs the
  * browser out of the parent environment's gate, which is the only way this one can
  * be used: the browser keeps sending a parent domain cookie to every subdomain.
@@ -341,14 +341,16 @@ function page(title, message) {
 }
 
 /**
- * Signs a CloudFront custom policy and returns the session cookies. The policy
- * covers every host under COOKIE_DOMAIN and the cookies carry that Domain, unless
- * COOKIE_SCOPE is host: then the policy covers `host` alone and the cookies are
- * host-only, so no other host ever receives them.
+ * Signs a CloudFront custom policy with RSA-SHA256 and returns the session
+ * cookies, including CloudFront-Hash-Algorithm=SHA256 so CloudFront and the API
+ * authorizer verify with the same algorithm. The policy covers every host under
+ * COOKIE_DOMAIN and the cookies carry that Domain, unless COOKIE_SCOPE is host:
+ * then the policy covers `host` alone and the cookies are host-only, so no other
+ * host ever receives them.
  *
  * @param {crypto.KeyObject | string} signingKey The gate's RSA private key.
  * @param {string} host The viewer host completing sign-in, already checked against ALLOWED_HOSTS.
- * @returns {string[]} Set-Cookie values for the policy, signature and key pair id.
+ * @returns {string[]} Set-Cookie values for the policy, signature, key pair id and hash algorithm.
  */
 function signedCookies(signingKey, host) {
   const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
@@ -360,12 +362,13 @@ function signedCookies(signingKey, host) {
       },
     ],
   });
-  const signature = crypto.createSign('RSA-SHA1').update(policy, 'utf8').sign(signingKey);
+  const signature = crypto.createSign('RSA-SHA256').update(policy, 'utf8').sign(signingKey);
   const attrs = { domain: sessionCookieDomain(), maxAge: SESSION_SECONDS };
   return [
     cookie('CloudFront-Policy', cloudFrontSafeBase64(Buffer.from(policy, 'utf8')), attrs),
     cookie('CloudFront-Signature', cloudFrontSafeBase64(signature), attrs),
     cookie('CloudFront-Key-Pair-Id', env.KEY_PAIR_ID, attrs),
+    cookie('CloudFront-Hash-Algorithm', 'SHA256', attrs),
   ];
 }
 

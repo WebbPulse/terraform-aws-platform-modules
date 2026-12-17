@@ -121,11 +121,13 @@ function fromCloudFrontBase64(value) {
 
 const MAX_VALUES_PER_COOKIE = 4;
 
+const VERIFY_ALGORITHMS = { SHA1: 'RSA-SHA1', SHA256: 'RSA-SHA256' };
+
 /**
  * Collects every value per cookie name from the payload 2.0 array and from a raw
  * cookie header. Duplicates are kept: a gate on a parent domain, for example
  * production at app.example.com seen from staging.app.example.com, puts a second
- * set of the same three names on the request.
+ * set of the same names on the request.
  */
 function parseCookies(event) {
   const out = {};
@@ -151,13 +153,39 @@ function parseCookies(event) {
   return out;
 }
 
-/** True when this policy and signature pair was signed by this gate's key, names one of the resources it issues and is unexpired. */
-function signedPairValid(policyCookie, signatureCookie) {
+/**
+ * Maps the CloudFront-Hash-Algorithm values presented to the verify algorithms to
+ * try. No value means SHA1, as it does to CloudFront. Any value other than SHA1 or
+ * SHA256 returns an empty list, so the cookies are refused.
+ *
+ * @param {string[]} values Every CloudFront-Hash-Algorithm value on the request.
+ * @returns {string[]} The node:crypto verify algorithms, such as RSA-SHA256.
+ */
+function verifyAlgorithms(values) {
+  if (values.length === 0) {
+    return [VERIFY_ALGORITHMS.SHA1];
+  }
+  if (!values.every((value) => Object.prototype.hasOwnProperty.call(VERIFY_ALGORITHMS, value))) {
+    return [];
+  }
+  return values.map((value) => VERIFY_ALGORITHMS[value]);
+}
+
+/**
+ * True when this policy and signature pair was signed by this gate's key with
+ * `algorithm`, names one of the resources it issues and is unexpired.
+ *
+ * @param {string} policyCookie The CloudFront-Policy value.
+ * @param {string} signatureCookie The CloudFront-Signature value.
+ * @param {string} algorithm The node:crypto verify algorithm, RSA-SHA1 or RSA-SHA256.
+ * @returns {boolean} Whether the pair admits the request.
+ */
+function signedPairValid(policyCookie, signatureCookie, algorithm) {
   let statement;
   try {
     const policyJson = fromCloudFrontBase64(policyCookie).toString('utf8');
     const signature = fromCloudFrontBase64(signatureCookie);
-    if (!createVerify('RSA-SHA1').update(policyJson, 'utf8').verify(PUBLIC_KEY_PEM, signature)) {
+    if (!createVerify(algorithm).update(policyJson, 'utf8').verify(PUBLIC_KEY_PEM, signature)) {
       return false;
     }
     statement = (JSON.parse(policyJson).Statement || [])[0];
@@ -176,8 +204,9 @@ function signedPairValid(policyCookie, signatureCookie) {
 /**
  * Verifies the gate's CloudFront signed cookies against this key pair. One of the
  * Key-Pair-Id values must be this gate's, and one policy and signature pair among
- * the values presented must verify with its key, so a second set from another
- * gate on a parent domain neither admits nor refuses the request.
+ * the values presented must verify with its key under the hash algorithm the
+ * CloudFront-Hash-Algorithm cookie names, SHA1 when it is absent. A second set from
+ * another gate on a parent domain neither admits nor refuses the request.
  */
 function signedCookiesValid(event) {
   if (!KEY_PAIR_ID || !PUBLIC_KEY_PEM || !COOKIE_DOMAIN) {
@@ -188,13 +217,16 @@ function signedCookiesValid(event) {
   const keyPairIds = cookies['CloudFront-Key-Pair-Id'] || [];
   const policies = cookies['CloudFront-Policy'] || [];
   const signatures = cookies['CloudFront-Signature'] || [];
+  const algorithms = verifyAlgorithms(cookies['CloudFront-Hash-Algorithm'] || []);
   if (!keyPairIds.some((kid) => equal(kid, KEY_PAIR_ID))) {
     return false;
   }
-  for (const policyCookie of policies) {
-    for (const signatureCookie of signatures) {
-      if (signedPairValid(policyCookie, signatureCookie)) {
-        return true;
+  for (const algorithm of algorithms) {
+    for (const policyCookie of policies) {
+      for (const signatureCookie of signatures) {
+        if (signedPairValid(policyCookie, signatureCookie, algorithm)) {
+          return true;
+        }
       }
     }
   }

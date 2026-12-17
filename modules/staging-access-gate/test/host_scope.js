@@ -64,7 +64,7 @@ async function loginTests(login, mk, pub) {
         const r = await signIn(login, mk, host);
         assert.strictEqual(r.headers.location, `https://${host}/cars`);
         const session = r.cookies.filter((c) => c.startsWith('CloudFront-'));
-        assert.strictEqual(session.length, 3);
+        assert.strictEqual(session.length, 4);
         for (const c of session) {
           assert(!c.includes('Domain='), `host scope sets no Domain attribute: ${c}`);
           assert(c.includes('HttpOnly') && c.includes('Secure') && c.includes('Max-Age=3600'), c);
@@ -72,18 +72,19 @@ async function loginTests(login, mk, pub) {
         const set = Object.fromEntries(session.map((c) => [c.split('=')[0], c.split(';')[0].split('=').slice(1).join('=')]));
         const policy = unsafe(set['CloudFront-Policy']).toString('utf8');
         assert.strictEqual(JSON.parse(policy).Statement[0].Resource, `https://${host}/*`, 'the policy names only the signing host');
-        assert(crypto.createVerify('RSA-SHA1').update(policy).verify(pub, unsafe(set['CloudFront-Signature'])), 'signature verifies');
+        assert.strictEqual(set['CloudFront-Hash-Algorithm'], 'SHA256', 'the host-only set names SHA256');
+        assert(crypto.createVerify('RSA-SHA256').update(policy).verify(pub, unsafe(set['CloudFront-Signature'])), 'signature verifies with SHA256');
       }
 
       const stale = ['CloudFront-Policy=a', 'CloudFront-Policy=b', 'CloudFront-Signature=s', 'CloudFront-Key-Pair-Id=KPUB1'];
       let r = await login.handler(mk('/_auth/login', { next: '/' }, stale));
-      for (const name of ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id']) {
+      for (const name of ['CloudFront-Policy', 'CloudFront-Signature', 'CloudFront-Key-Pair-Id', 'CloudFront-Hash-Algorithm']) {
         assert(r.cookies.some((c) => c.startsWith(`${name}=;`) && c.includes('Domain=staging.example.com;') && c.includes('Max-Age=0')),
           `a ${name} left on the cookie domain from before the switch is expired`);
       }
 
       r = await login.handler(mk('/_auth/logout'));
-      assert.strictEqual(r.cookies.length, 3);
+      assert.strictEqual(r.cookies.length, 4);
       assert(r.cookies.every((c) => !c.includes('Domain=') && c.includes('Max-Age=0')), 'logout expires the host-only cookies');
     });
   } finally {
@@ -101,7 +102,7 @@ async function loginTests(login, mk, pub) {
  *
  * @param {Function} loadAuthorizer Loads a fresh authorizer package with the given config.
  * @param {Function} signPolicy Signs a policy expiring at the given epoch for a resource.
- * @param {Function} gateCookies Builds the three cookie strings from a signed pair.
+ * @param {Function} gateCookies Builds the session cookie strings from a signed pair.
  * @param {Function} areq Builds an authorizer event.
  * @param {string} publicKeyPem The PEM public key matching signPolicy's private key.
  */

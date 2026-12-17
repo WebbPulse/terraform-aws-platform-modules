@@ -170,9 +170,17 @@ every key-group behavior. An HTTP API REQUEST authorizer verifies the same cooki
 `x-origin-verify` header a direct caller reads from SSM, so the API host cannot be called around
 the gate.
 
+The login Lambda signs the policy with RSA-SHA256 and sets a fourth cookie,
+`CloudFront-Hash-Algorithm=SHA256`, with the same scope, path and lifetime as the other three.
+CloudFront reads that cookie to pick the algorithm and treats its absence as SHA1, and the
+authorizer does the same: no algorithm cookie verifies RSA-SHA1, `SHA256` verifies RSA-SHA256, and
+any other value is refused. Cookies minted with SHA1 and no algorithm cookie, such as an older e2e
+suite's, therefore keep working. The key pair, key group and viewer function do not depend on the
+algorithm.
+
 ## Host-only cookies
 
-`cookie_scope = "host"` drops the `Domain=` attribute from the three `CloudFront-*` cookies and signs
+`cookie_scope = "host"` drops the `Domain=` attribute from the four `CloudFront-*` cookies and signs
 a policy for `https://<host>/*`, where `<host>` is the host that completed sign-in: `site_host` or
 one of `additional_hosts`. No other host, including a separate `api.staging.*`, ever receives them.
 The browser therefore reaches the API same-origin, through `spa-frontend`'s proxy mode: set
@@ -290,7 +298,7 @@ and then follows the steps above. Users who already set a password are unaffecte
   `Domain=example.com`, so the browser also sends them to a gate at `staging.example.com`, next to
   that gate's own set. CloudFront answers 403 to any request that carries two sets of
   `CloudFront-*` cookies, whichever comes first, so the inner gate cannot simply skip the foreign
-  set. Instead the login Lambda expires the three `CloudFront-*` names on every parent of
+  set. Instead the login Lambda expires the four `CloudFront-*` names on every parent of
   `cookie_domain` at `/login` and `/callback`, but only when it sees a set that is not its own (a
   different key pair id, or a name sent twice). The viewer function treats a doubled cookie as no
   session, so the unsigned paths go to login and evict, and a refused signed path reaches it
