@@ -330,8 +330,9 @@ variable "portal" {
     - plan_switching: whether customers may switch between the listed products' prices; each
       product key offers every active recurring price of that product. Up to 10 products.
       adjustable_quantity sets whether customers may change the quantity of each listed product in
-      the portal, between minimum and maximum when they are set. It defaults to disabled, because
-      per-seat quantities sync from the app, not from the portal.
+      the portal, between minimum and maximum. It defaults to disabled, because per-seat quantities
+      sync from the app, not from the portal. minimum defaults to 1, the value Stripe stores on
+      every plan-switching product even with quantities disabled.
     - login_page: whether Stripe hosts a shareable portal login page.
   EOT
   type = object({
@@ -355,7 +356,7 @@ variable "portal" {
       proration_behavior = optional(string, "create_prorations")
       adjustable_quantity = optional(object({
         enabled = bool
-        minimum = optional(number)
+        minimum = optional(number, 1)
         maximum = optional(number)
       }), { enabled = false })
     }), {})
