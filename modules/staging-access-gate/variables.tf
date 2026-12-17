@@ -40,7 +40,7 @@ variable "additional_hosts" {
 }
 
 variable "allowed_emails" {
-  description = "Email addresses allowed through the gate. Each becomes a Cognito user with a verified email and no invitation; the user sets a password through the hosted UI forgot-password code on first sign-in. Nobody else can sign up. The login handler also rejects any id token whose email is not in this list."
+  description = "Email addresses allowed through the gate. Each becomes a Cognito user with a verified email and no invitation, confirmed by the module's confirm Lambda; the user sets a password through the hosted UI forgot-password code on first sign-in. Nobody else can sign up. The login handler also rejects any id token whose email is not in this list."
   type        = list(string)
 
   validation {
@@ -193,7 +193,7 @@ variable "mfa_configuration" {
 }
 
 variable "log_retention_days" {
-  description = "CloudWatch Logs retention for the two Lambda functions in days. 0 means never expire."
+  description = "CloudWatch Logs retention for the module's Lambda functions (login, authorizer, confirm) in days. 0 means never expire."
   type        = number
   default     = 7
 

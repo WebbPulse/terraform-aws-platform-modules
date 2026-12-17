@@ -215,4 +215,5 @@ function ev(uri, opts={}) {
   await require('./http_api_authorizer.js')();
 
   await require('./environment_size.js')();
+  await require('./confirm_user.js')();
 })().catch(e => { console.error(e); process.exit(1); });

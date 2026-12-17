@@ -304,7 +304,7 @@ run "every_user_is_created_without_an_invitation" {
   }
 }
 
-run "every_user_gets_its_own_unseen_random_password_so_it_starts_confirmed" {
+run "no_user_password_is_planned_or_stored" {
   command = plan
 
   variables {
@@ -312,15 +312,23 @@ run "every_user_gets_its_own_unseen_random_password_so_it_starts_confirmed" {
   }
 
   assert {
-    condition     = toset(keys(random_password.allowed)) == toset(keys(aws_cognito_user.allowed)) && toset(keys(random_password.allowed)) == toset(["owner@example.com", "second@example.com"])
-    error_message = "Each user needs its own random password keyed on the folded address. Setting a permanent password makes the user CONFIRMED, which the forgot-password code flow requires; nobody is ever shown it."
+    condition     = alltrue([for u in aws_cognito_user.allowed : u.password == null && u.temporary_password == null])
+    error_message = "No gate user may carry a password or temporary password in the plan: either one is written to Terraform state (PLAT-597, SEC-56)."
   }
 
   assert {
-    condition = alltrue([
-      for r in random_password.allowed : r.length == 64 && r.special == false && r.min_upper >= 1 && r.min_lower >= 1 && r.min_numeric >= 1
-    ])
-    error_message = "The random password must satisfy the pool's policy (upper, lower, number, at least 12 characters) or AdminSetUserPassword rejects it and the user is never created."
+    condition     = toset(keys(aws_lambda_invocation.confirm)) == toset(keys(aws_cognito_user.allowed)) && toset(keys(aws_lambda_invocation.confirm)) == toset(["owner@example.com", "second@example.com"])
+    error_message = "Each user needs one confirm invocation keyed on the folded address. It moves the user to CONFIRMED, which the forgot-password code flow requires, with a password generated inside the Lambda."
+  }
+
+  assert {
+    condition     = alltrue([for i in aws_lambda_invocation.confirm : i.function_name == "example-staging-access-gate-confirm"])
+    error_message = "Every confirm invocation must call the module's own confirm Lambda."
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.confirm.environment) == 0
+    error_message = "The confirm Lambda takes no environment, so no secret can be configured into it."
   }
 
   assert {

@@ -92,16 +92,6 @@ resource "aws_cognito_user_pool_client" "login" {
   }
 }
 
-resource "random_password" "allowed" {
-  for_each = local.allowed_usernames
-
-  length      = 64
-  special     = false
-  min_upper   = 1
-  min_lower   = 1
-  min_numeric = 1
-}
-
 resource "aws_cognito_user" "allowed" {
   for_each = local.allowed_usernames
 
@@ -109,7 +99,6 @@ resource "aws_cognito_user" "allowed" {
   username     = each.value
 
   message_action = "SUPPRESS"
-  password       = random_password.allowed[each.key].result
 
   attributes = {
     email          = each.value

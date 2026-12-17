@@ -17,14 +17,20 @@ Security fix (PLAT-597). Every gate user was created with Cognito's invitation, 
 contain `{####}`, the temporary password, so every invited address received a working credential in
 plaintext email. Watchlamp staging's invitations on 2026-12-11 were the reported case.
 
-Users are now created with `message_action = "SUPPRESS"` and a per-user 64 character
-`random_password` set as their permanent password, so Cognito sends nothing and the user starts
-`CONFIRMED` with a verified email. Nobody is shown that password. On first visit the user chooses
-**Forgot your password?** on the hosted UI, enters the single-use code Cognito emails, and sets a
-password; the gate's login Lambda is unchanged. Forgot-password needs a `CONFIRMED` user, which is
-why the module sets a password rather than leaving the user in `FORCE_CHANGE_PASSWORD`. Passwordless
-email OTP was not used: it needs managed login version 2 and an SES sending identity in every
-consumer account, while the pool runs the classic hosted UI on Cognito's default email.
+Users are now created with `message_action = "SUPPRESS"`, so Cognito sends nothing. A new confirm
+Lambda, `<name>-access-gate-confirm`, runs once per user through `aws_lambda_invocation`: it
+generates a random 64 character password inside the function, sets it as the permanent password,
+and returns only the username and what it did. The user starts `CONFIRMED` with a verified email,
+and no user password is in the plan, the state or the invocation result. On first visit the user
+chooses **Forgot your password?** on the hosted UI, enters the single-use code Cognito emails, and
+sets a password; the login Lambda is unchanged. Forgot-password needs a `CONFIRMED` user, which is
+why users are confirmed rather than left in `FORCE_CHANGE_PASSWORD`.
+
+The confirm Lambda acts only on a user in `FORCE_CHANGE_PASSWORD` and leaves any other status
+alone, so it never overwrites a password someone chose. Rejected alternatives: a `random_password`
+on `aws_cognito_user.password` stores the password in state (SEC-56), and aws provider 6.75.0 has no
+write-only password argument on `aws_cognito_user`; passwordless email OTP needs managed login
+version 2 and an SES sending identity in every consumer account.
 
 The pool no longer sets an `invite_message_template`. `invite_login_url`, `invite_email_subject`,
 `invite_email_message` and `invite_sms_message` are deprecated and ignored. They still accept
@@ -35,14 +41,16 @@ gone.
 Consumer plan, for an existing gate:
 
 - `aws_cognito_user_pool.this`: **update in place**, removing the invitation template.
-- `random_password.allowed["<email>"]`: **create**, one per allowed address. State only.
-- `aws_cognito_user.allowed`: **no change**. `password` and `message_action` are in
-  `ignore_changes`, so existing users are not touched and nothing is replaced.
+- **Create**: `aws_lambda_function.confirm`, `aws_iam_role.confirm`,
+  `aws_iam_role_policy.confirm` (`cognito-idp:AdminGetUser` and `AdminSetUserPassword` on the
+  pool), `aws_cloudwatch_log_group.confirm`, and one `aws_lambda_invocation.confirm["<email>"]` per allowed address.
+- `aws_cognito_user.allowed`: **no change**; `message_action` is in `ignore_changes`.
 
-Nothing is replaced and no pool is recreated. A user who already set a password signs in as
-before. A user still in `FORCE_CHANGE_PASSWORD` from an emailed invitation keeps that temporary
-password until it is rotated once with `admin-set-user-password --permanent` and a random value that
-is never shown; the user then follows the forgot-password steps.
+Nothing is replaced and no pool is recreated. The apply invokes the confirm Lambda once per existing
+user: a user who already set a password is untouched, and a user still in `FORCE_CHANGE_PASSWORD`
+from an emailed invitation has that temporary password replaced, so the emailed one stops working,
+and signs in through the forgot-password steps. The apply role needs `lambda:InvokeFunction` on the
+new function.
 
 ## 2.80.0
 
