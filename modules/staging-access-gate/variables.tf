@@ -40,7 +40,7 @@ variable "additional_hosts" {
 }
 
 variable "allowed_emails" {
-  description = "Email addresses allowed through the gate. Each becomes a Cognito user that is invited by email; nobody else can sign up. The login handler also rejects any id token whose email is not in this list."
+  description = "Email addresses allowed through the gate. Each becomes a Cognito user with a verified email and no invitation; the user sets a password through the hosted UI forgot-password code on first sign-in. Nobody else can sign up. The login handler also rejects any id token whose email is not in this list."
   type        = list(string)
 
   validation {
@@ -138,51 +138,46 @@ variable "origin_verify_header_name" {
 }
 
 variable "invite_login_url" {
-  description = "URL placed in the Cognito invitation email. Defaults to https://<site_host>/."
+  description = "Deprecated and ignored since 2.81.0. Gate users are created with no invitation, so there is no email to place a URL in. Kept so existing callers still plan; a non-null value raises a check warning."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.invite_login_url == null ? true : startswith(var.invite_login_url, "https://")
+    error_message = "invite_login_url must be null or an https URL."
+  }
 }
 
 variable "invite_email_subject" {
-  description = "Subject of the Cognito invitation email. Null, the default, is \"Your access for <cookie_domain>\"."
+  description = "Deprecated and ignored since 2.81.0. Gate users are created with no invitation email. Kept so existing callers still plan; a non-null value raises a check warning."
   type        = string
   default     = null
 
   validation {
     condition     = var.invite_email_subject == null ? true : length(trimspace(var.invite_email_subject)) >= 1 && length(var.invite_email_subject) <= 140
-    error_message = "invite_email_subject must be 1 to 140 characters and not blank, the range Cognito accepts."
+    error_message = "invite_email_subject must be null or 1 to 140 characters and not blank."
   }
 }
 
 variable "invite_email_message" {
-  description = "Body of the Cognito invitation email. It must contain {username} and {####}, which Cognito replaces with the username and the temporary password. Null, the default, names the site at invite_login_url and neither says staging nor production."
+  description = "Deprecated and ignored since 2.81.0. Gate users are created with no invitation email, so no {####} temporary password is ever sent, whatever this holds. Kept so existing callers still plan; a non-null value raises a check warning."
   type        = string
   default     = null
 
   validation {
-    condition     = var.invite_email_message == null ? true : strcontains(var.invite_email_message, "{username}") && strcontains(var.invite_email_message, "{####}")
-    error_message = "invite_email_message must contain {username} and {####}: without them the invited user never learns how to sign in, and Cognito rejects the template."
-  }
-
-  validation {
     condition     = var.invite_email_message == null ? true : length(var.invite_email_message) <= 20000
-    error_message = "invite_email_message must be at most 20000 characters, the limit Cognito accepts."
+    error_message = "invite_email_message must be null or at most 20000 characters."
   }
 }
 
 variable "invite_sms_message" {
-  description = "Text of the Cognito invitation SMS. It must contain {username} and {####}. Null, the default, is \"Access for <cookie_domain>. Username {username}, temporary password {####}\"."
+  description = "Deprecated and ignored since 2.81.0. Gate users are created with no invitation SMS. Kept so existing callers still plan; a non-null value raises a check warning."
   type        = string
   default     = null
 
   validation {
-    condition     = var.invite_sms_message == null ? true : strcontains(var.invite_sms_message, "{username}") && strcontains(var.invite_sms_message, "{####}")
-    error_message = "invite_sms_message must contain {username} and {####}, which Cognito requires in an invitation template."
-  }
-
-  validation {
     condition     = var.invite_sms_message == null ? true : length(var.invite_sms_message) <= 140
-    error_message = "invite_sms_message must be at most 140 characters, the limit Cognito accepts."
+    error_message = "invite_sms_message must be null or at most 140 characters."
   }
 }
 

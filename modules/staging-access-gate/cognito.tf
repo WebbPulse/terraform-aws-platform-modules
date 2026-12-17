@@ -17,12 +17,6 @@ resource "aws_cognito_user_pool" "this" {
 
   admin_create_user_config {
     allow_admin_create_user_only = true
-
-    invite_message_template {
-      email_subject = local.invite_email_subject
-      email_message = local.invite_email_message
-      sms_message   = local.invite_sms_message
-    }
   }
 
   password_policy {
@@ -98,11 +92,24 @@ resource "aws_cognito_user_pool_client" "login" {
   }
 }
 
+resource "random_password" "allowed" {
+  for_each = local.allowed_usernames
+
+  length      = 64
+  special     = false
+  min_upper   = 1
+  min_lower   = 1
+  min_numeric = 1
+}
+
 resource "aws_cognito_user" "allowed" {
-  for_each = toset([for e in var.allowed_emails : lower(e)])
+  for_each = local.allowed_usernames
 
   user_pool_id = aws_cognito_user_pool.this.id
   username     = each.value
+
+  message_action = "SUPPRESS"
+  password       = random_password.allowed[each.key].result
 
   attributes = {
     email          = each.value
@@ -112,6 +119,15 @@ resource "aws_cognito_user" "allowed" {
   desired_delivery_mediums = ["EMAIL"]
 
   lifecycle {
-    ignore_changes = [temporary_password, password, enabled]
+    ignore_changes = [temporary_password, password, message_action, enabled]
+  }
+}
+
+check "deprecated_invite_inputs_are_unset" {
+  assert {
+    condition = alltrue([
+      for v in [var.invite_login_url, var.invite_email_subject, var.invite_email_message, var.invite_sms_message] : v == null
+    ])
+    error_message = "invite_login_url, invite_email_subject, invite_email_message and invite_sms_message are deprecated and ignored since 2.81.0: gate users are created with no invitation, so nothing is sent. Remove them from the module call."
   }
 }
