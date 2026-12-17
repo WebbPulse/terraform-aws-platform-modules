@@ -6,6 +6,10 @@ locals {
 
   all_hosts = distinct(concat([var.site_host], var.additional_hosts))
 
+  host_scoped_cookies = var.cookie_scope == "host"
+
+  signed_policy_resources = local.host_scoped_cookies ? [for h in local.all_hosts : "https://${h}/*"] : ["https://*${var.cookie_domain}/*"]
+
   callback_urls = [for h in local.all_hosts : "https://${h}${var.auth_path_prefix}callback"]
   logout_urls   = [for h in local.all_hosts : "https://${h}${var.auth_path_prefix}logged-out"]
 
@@ -53,6 +57,7 @@ locals {
     COOKIE_DOMAIN       = var.cookie_domain
     KEY_PAIR_ID         = aws_cloudfront_public_key.signing.id
     },
+    local.host_scoped_cookies ? { COOKIE_RESOURCES = join(",", local.signed_policy_resources) } : {},
     local.identity_jwt_environment,
   )
 

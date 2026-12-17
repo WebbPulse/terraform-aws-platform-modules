@@ -7,6 +7,27 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.87.0
+
+Targets 2.87.0.
+
+### `staging-access-gate`: host-only session cookies
+
+**No plan change** to any input, output or resource argument for existing callers (PLAT-629). The
+login and authorizer Lambda packages change, so both functions update their code in place; their
+environments do not change at the default. A new `cookie_scope` input, default `"domain"`, keeps
+today's cookies: `Domain=<cookie_domain>` and a policy for `https://*<cookie_domain>/*`.
+
+`"host"` issues the three `CloudFront-*` cookies with no `Domain` attribute and signs a policy for
+`https://<host>/*`, the one host that completed sign-in (`site_host` or an `additional_hosts`
+entry), so no other host, a separate `api.staging.*` included, ever receives them. The browser
+reaches the API same-origin through `spa-frontend`'s proxy mode. The authorizer then accepts only
+those per-host policies, listed in a new `COOKIE_RESOURCES` environment variable that is set in host
+scope alone. A domain-scoped set left in a browser from before the switch is expired at the next
+sign-in, since CloudFront refuses a request that carries two sets. New outputs `cookie_scope` and
+`signed_policy_resources` let anything minting cookies with the signing key match the shape. The
+`spa-frontend-with-access-gate-proxy` example now runs in host scope (SEC-57).
+
 ## 2.86.0
 
 Targets 2.86.0.
@@ -58,33 +79,8 @@ output whole, resources included, instead of only sids, actions and the bearer t
 
 ## 2.84.0
 
-Targets 2.84.0.
-
-### `http-api`: routes retarget before an integration is destroyed
-
-**No plan change** for existing callers (PLAT-507). Moving routes onto a new integration and
-removing the old one in a single apply used to delete the old invoke permissions first, then fail
-`DeleteIntegration` with `409 ConflictException ... referenced by the following Routes` before any
-route was updated, leaving every route on an integration with no permission. CarModPicker staging
-returned 500 on 48 routes this way on 2026-12-10 during the Lambda monolith consolidation.
-Terraform had no edge between deleting an orphaned integration and updating the routes that named
-it, so the order was a race.
-
-`aws_apigatewayv2_integration.this` and `aws_lambda_permission.this` are now
-`create_before_destroy`, and both route resources depend on the permissions. The apply creates the
-new integration and permission, retargets the routes, and only then deletes the old permissions
-and integrations. Every in-place permission replacement, such as a changed
-`lambda_permission_statement_id` or `lambda_qualifier`, now also creates the new grant before
-deleting the old one instead of leaving a moment with none.
-
-Two limits, both in the module README under "Moving routes onto a new integration". The route to
-permission ordering comes from dependencies recorded in state, which the first apply on 2.84.0
-writes even with no resource change, so take the bump in its own apply before the first move.
-And a replacement permission must not share a `statement_id` with the one it replaces on the same
-function and qualifier, or the create fails with `ResourceConflictException` before any route
-moves; renaming the default integration's key on the same function is the common case, fixed by
-pinning a different `lambda_permission_statement_id` on the new entry.
-
+`http-api`: integrations and invoke permissions are `create_before_destroy`, so routes retarget
+before an old integration is destroyed instead of failing with a 409 (PLAT-507). No plan change.
 ## 2.83.0
 
 `staging-access-gate`, `tenant-foundation`, `stripe-billing`: no secret reaches Terraform state,

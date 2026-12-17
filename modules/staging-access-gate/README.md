@@ -40,6 +40,7 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | --- | --- | --- |
 | `name` | Resource prefix and Cognito hosted UI domain prefix, for example `carmodpicker-staging` | required |
 | `cookie_domain` | Staging apex the signed cookies and policy are scoped to | required |
+| `cookie_scope` | `domain` scopes the cookies and policy to every host under `cookie_domain`; `host` issues host-only cookies signed for the one host that signed in. See "Host-only cookies" | `"domain"` |
 | `site_host` | Host the browser lands on after sign-in; must be under `cookie_domain` | required |
 | `additional_hosts` | Other hosts on the distribution allowed to complete the Cognito flow | `[]` |
 | `allowed_emails` | Who may sign in; each becomes a confirmed Cognito user with a verified email and no invitation | required |
@@ -96,7 +97,9 @@ not start with `ey`, which is where a JWT header begins.
 | `signing_key_ssm_parameter_name` | SSM parameter the keygen Lambda writes the cookie signing private key to (SecureString; the name only) |
 | `signing_key_ssm_parameter_arn` | ARN of that SSM parameter, for the `ssm:GetParameter` grant |
 | `signing_key_pair_id` | CloudFront public key id for the `CloudFront-Key-Pair-Id` cookie |
-| `cookie_domain` | Domain the signed session cookies are scoped to |
+| `cookie_domain` | Domain the signed session cookies are scoped to with `cookie_scope = "domain"` |
+| `cookie_scope` | The cookie scope in force, `domain` or `host` |
+| `signed_policy_resources` | Every policy `Resource` the login Lambda signs and the authorizer accepts |
 | `http_api_authorizer_id` | Id of the HTTP API REQUEST authorizer, null when `http_api_id` was not given |
 | `user_pool_id` | Cognito user pool id |
 | `user_pool_client_id` | Cognito app client id used by the login Lambda |
@@ -163,6 +166,25 @@ secret, and issues CloudFront signed cookies scoped to `cookie_domain`, which Cl
 every key-group behavior. An HTTP API REQUEST authorizer verifies the same cookies, or the
 `x-origin-verify` header a direct caller reads from SSM, so the API host cannot be called around
 the gate.
+
+## Host-only cookies
+
+`cookie_scope = "host"` drops the `Domain=` attribute from the three `CloudFront-*` cookies and signs
+a policy for `https://<host>/*`, where `<host>` is the host that completed sign-in: `site_host` or
+one of `additional_hosts`. No other host, including a separate `api.staging.*`, ever receives them.
+The browser therefore reaches the API same-origin, through `spa-frontend`'s proxy mode: set
+`access_gate.api_origin_domain_name` to the API host so `<site_host><api_path_prefix>*` forwards to
+it, and point the frontend build at `https://<site_host>/api`. The HTTP API authorizer accepts a
+policy for any host in `signed_policy_resources`, and a non-browser client still calls the API host
+directly with the origin verification header. The `spa-frontend-with-access-gate-proxy` example
+runs this way.
+
+Each host keeps its own session, so a host that only redirects, such as an apex sending viewers to
+`www`, needs no sign-in of its own. Switching an existing gate to `host` leaves the old
+domain-scoped set in browsers until it expires; the login Lambda expires it on `cookie_domain` at
+the next sign-in, since two sets on one request are refused by CloudFront. Anything minting cookies
+with the signing key, such as an e2e suite, reads `cookie_scope` and `signed_policy_resources` to
+mint the same shape.
 
 ## Secrets and Terraform state
 

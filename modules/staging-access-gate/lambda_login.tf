@@ -57,7 +57,7 @@ resource "aws_lambda_function" "login" {
   timeout          = 10
 
   environment {
-    variables = {
+    variables = merge({
       COGNITO_DOMAIN    = local.hosted_ui_domain
       COGNITO_ISSUER    = "https://cognito-idp.${local.region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
       CLIENT_ID         = aws_cognito_user_pool_client.login.id
@@ -70,7 +70,9 @@ resource "aws_lambda_function" "login" {
       AUTH_PREFIX       = var.auth_path_prefix
       SESSION_SECONDS   = tostring(var.session_hours * 3600)
       NODE_OPTIONS      = "--enable-source-maps"
-    }
+      },
+      local.host_scoped_cookies ? { COOKIE_SCOPE = var.cookie_scope } : {},
+    )
   }
 
   depends_on = [aws_cloudwatch_log_group.login, aws_iam_role_policy.login]

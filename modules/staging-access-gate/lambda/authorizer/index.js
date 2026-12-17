@@ -50,7 +50,9 @@ const HEADER_NAME = (process.env.HEADER_NAME || 'x-origin-verify').toLowerCase()
 const KEY_PAIR_ID = process.env.KEY_PAIR_ID || '';
 const PUBLIC_KEY_PEM = CONFIG.signingPublicKeyPem;
 const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || '';
-const EXPECTED_RESOURCE = `https://*${COOKIE_DOMAIN}/*`;
+const EXPECTED_RESOURCES = new Set(
+  (process.env.COOKIE_RESOURCES || `https://*${COOKIE_DOMAIN}/*`).split(',').map((r) => r.trim()).filter(Boolean),
+);
 
 const ISSUER = process.env.IDENTITY_ISSUER || '';
 const AUDIENCE = process.env.IDENTITY_AUDIENCE || '';
@@ -149,7 +151,7 @@ function parseCookies(event) {
   return out;
 }
 
-/** True when this policy and signature pair was signed by this gate's key, is scoped to its cookie domain and is unexpired. */
+/** True when this policy and signature pair was signed by this gate's key, names one of the resources it issues and is unexpired. */
 function signedPairValid(policyCookie, signatureCookie) {
   let statement;
   try {
@@ -164,7 +166,7 @@ function signedPairValid(policyCookie, signatureCookie) {
     return false;
   }
 
-  if (!statement || statement.Resource !== EXPECTED_RESOURCE) {
+  if (!statement || !EXPECTED_RESOURCES.has(statement.Resource)) {
     return false;
   }
   const expires = ((statement.Condition || {}).DateLessThan || {})['AWS:EpochTime'];

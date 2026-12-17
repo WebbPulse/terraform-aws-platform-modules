@@ -113,6 +113,7 @@ module "gate" {
   site_host        = local.www_host
   additional_hosts = [local.domain]
   allowed_emails   = var.staging_access_users
+  cookie_scope     = "host"
 
   viewer_request_handler_js = local.app_handler_js
 }
@@ -156,7 +157,7 @@ output "frontend_url" {
 }
 
 output "frontend_api_base_url" {
-  description = "Base URL the frontend build calls. Same-origin, proxied through this distribution."
+  description = "Base URL the frontend build calls. Same-origin, proxied through this distribution, which is the only way the browser reaches the API: cookie_scope host makes the session cookies host-only on the site host."
   value       = "${module.frontend.frontend_url}/api"
 }
 
