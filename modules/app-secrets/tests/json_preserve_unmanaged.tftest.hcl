@@ -288,3 +288,50 @@ run "the_flag_with_generate_is_rejected" {
 
   expect_failures = [var.secrets]
 }
+
+run "a_plan_never_reads_the_live_value_of_an_existing_secret" {
+  command = plan
+
+  variables {
+    secrets = {
+      app = {
+        json                    = { SENTRY_DSN = "https://example@sentry.invalid/1" }
+        json_preserve_unmanaged = true
+        version                 = 3
+      }
+    }
+  }
+
+  override_resource {
+    target          = aws_secretsmanager_secret.this["app"]
+    override_during = plan
+    values = {
+      id  = "arn:aws:secretsmanager:us-west-2:123456789012:secret:example-staging/app-AbCdEf"
+      arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:example-staging/app-AbCdEf"
+    }
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secrets.preserve["app"]
+    values = { names = ["example-staging/app"] }
+  }
+
+  override_data {
+    target = data.aws_secretsmanager_secret_versions.preserve["app"]
+    values = {
+      versions = [
+        { version_id = "v3", version_stages = ["AWSCURRENT"], created_time = "", last_accessed_date = "" },
+      ]
+    }
+  }
+
+  assert {
+    condition     = local.current_read_keys == toset(["app"])
+    error_message = "The secret exists with a current version, so the apply must still read its live keys back."
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_version.this["app"].secret_string_wo_version == 3
+    error_message = "The write-only counter must still come from version alone."
+  }
+}

@@ -16,5 +16,5 @@ data "aws_secretsmanager_secret_versions" "preserve" {
 ephemeral "aws_secretsmanager_secret_version" "current" {
   for_each = local.current_read_keys
 
-  secret_id = aws_secretsmanager_secret.this[each.key].id
+  secret_id = terraform.applying ? aws_secretsmanager_secret.this[each.key].id : local.unknown_until_apply
 }
