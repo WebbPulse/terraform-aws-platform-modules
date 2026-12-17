@@ -52,7 +52,7 @@ variable "api_base_url" {
 }
 
 variable "stripe_webhook_secret_parameter_name" {
-  description = "Name of the SSM parameter holding the Stripe webhook signing secret. Null names it /<product>/<environment>/stripe/webhook-signing-secret. Terraform creates it as a standard-tier SecureString under the AWS managed aws/ssm key, seeds a placeholder once and never reads or writes the value again; the real whsec_ value is put out of band from 1Password."
+  description = "Name of the SSM parameter holding the Stripe webhook signing secret. Null names it /<product>/<environment>/stripe/webhook-signing-secret. Since 2.83.0 the module does not create the parameter, so the signing secret never enters Terraform state: the consumer creates it as a standard-tier SecureString under the AWS managed aws/ssm key and puts the whsec_ value in it out of band from 1Password. The module only grants the readers GetParameter on it."
   type        = string
   default     = null
 
@@ -63,12 +63,12 @@ variable "stripe_webhook_secret_parameter_name" {
 
   validation {
     condition     = var.stripe_webhook_enabled || var.stripe_webhook_secret_parameter_name == null
-    error_message = "stripe_webhook_secret_parameter_name names a parameter the module only creates when stripe_webhook_enabled is true, so it must be null when stripe_webhook_enabled is false."
+    error_message = "stripe_webhook_secret_parameter_name names the parameter the reader policy grants, which exists only when stripe_webhook_enabled is true, so it must be null when stripe_webhook_enabled is false."
   }
 }
 
 variable "stripe_webhook_enabled" {
-  description = "Whether the module creates the Stripe webhook signing secret parameter, its reader policy and the policy attachments. False creates none of them, for a product with no Stripe webhook or one whose secret lives elsewhere, and turns every stripe_webhook_* output to null; service_role_names and stripe_webhook_secret_parameter_name must then be left unset. Switching an existing stack to false destroys the parameter and the secret in it."
+  description = "Whether the module creates the reader policy for the Stripe webhook signing secret and its attachments. False creates neither, for a product with no Stripe webhook or one whose secret lives elsewhere, and turns every stripe_webhook_* output to null; service_role_names and stripe_webhook_secret_parameter_name must then be left unset. The signing secret parameter itself is the consumer's since 2.83.0 and is never touched by this switch."
   type        = bool
   default     = true
   nullable    = false

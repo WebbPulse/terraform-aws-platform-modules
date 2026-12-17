@@ -18,6 +18,13 @@ resource "stripe_product" "this" {
       name = marketing_features.value
     }
   }
+
+  lifecycle {
+    postcondition {
+      condition     = self.livemode == var.live_mode
+      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
+    }
+  }
 }
 
 resource "stripe_billing_meter" "this" {
@@ -41,6 +48,13 @@ resource "stripe_billing_meter" "this" {
 
     content {
       event_payload_key = value_settings.value
+    }
+  }
+
+  lifecycle {
+    postcondition {
+      condition     = self.livemode == var.live_mode
+      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
     }
   }
 }
@@ -90,6 +104,11 @@ resource "stripe_price" "this" {
   }
 
   lifecycle {
+    postcondition {
+      condition     = self.livemode == var.live_mode
+      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
+    }
+
     create_before_destroy = true
   }
 }

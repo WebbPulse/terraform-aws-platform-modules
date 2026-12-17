@@ -1,15 +1,15 @@
 # terraform-aws-stripe-billing
 
 A product's Stripe account as code, for one product and environment: products, prices (flat,
-tiered graduated or volume, and metered), billing meters, the webhook endpoint, the customer portal
+tiered graduated or volume, and metered), billing meters, the customer portal
 configuration and manual tax rates. Each billing product has its own Stripe account in the
 WebbPulse organization, test mode for staging and live mode for production.
 
-It pairs with `tenant-foundation` (PLAT-244), which owns the SSM parameter for the webhook signing
-secret and the `stripe_webhook_url` the endpoint is registered against. This module takes both as
-inputs and creates neither: it registers the endpoint at that URL and writes the signing secret
-Stripe returns into that parameter, write-only, so the secret never shows in a plan, an output or
-the parameter's state.
+It pairs with `tenant-foundation` (PLAT-244), which names the SSM parameter for the webhook signing
+secret and the `stripe_webhook_url` the endpoint is registered against. Since 2.83.0 this module
+manages no webhook endpoint: the Stripe provider keeps an endpoint's signing secret in Terraform
+state, so the endpoint is registered in the dashboard and its secret goes into SSM out of band. See
+"Webhook endpoint" below.
 
 It uses Stripe's own provider, [`stripe/stripe`](https://registry.terraform.io/providers/stripe/stripe)
 pinned at `0.4.0` (decision on PLAT-403, 2026-12-10). The community `lukasaron/stripe` provider is
@@ -41,9 +41,6 @@ module "stripe_billing" {
   environment       = "staging"
   stripe_account_id = "acct_1UkxmoI383NKypyv"
   live_mode         = false
-
-  stripe_webhook_url                   = module.tenant_foundation.stripe_webhook_url
-  stripe_webhook_secret_parameter_name = module.tenant_foundation.stripe_webhook_secret_parameter_name
 
   products = {
     pro = { name = "Flagvane Pro", tax_code = "txcd_10103001" }
@@ -115,25 +112,27 @@ run reads with an ephemeral resource. Never paste a key into a terminal, a ticke
 
 `stripe_account_id` names the account the key belongs to. With a per-account restricted key the
 key already decides the account. With an organization key, also set the provider's
-`stripe_account` to that id. `live_mode` guards the other axis: the webhook endpoint's
+`stripe_account` to that id. `live_mode` guards the other axis: every managed object's
 postcondition fails an apply whose key is in the other mode.
 
-## Webhook signing secret
+## Webhook endpoint
 
-Stripe returns an endpoint's signing secret only in the create response. The module writes it into
-`stripe_webhook_secret_parameter_name` with `overwrite`, as a write-only `value_wo` whose version
-follows the endpoint id, so:
+Stripe returns an endpoint's signing secret only in the create response, and the stripe provider
+keeps it in Terraform state from then on, where anyone who can read state could forge events. So
+since 2.83.0 the module manages no endpoint and writes no secret:
 
-- a new endpoint, or one replaced because `webhook_api_version` changed, rewrites the parameter;
-- a URL or event list change updates the endpoint in place and keeps the secret;
-- the secret is in the stripe provider's state as a sensitive attribute and nowhere else Terraform
-  keeps.
+1. Register tenant-foundation's `stripe_webhook_url` in the product account's dashboard (test mode
+   for staging, live for production), subscribed to `checkout.session.completed`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted` and `invoice.payment_failed`, with the API version the app pins.
+2. Store the signing secret in the product's 1Password vault and put it into the parameter
+   tenant-foundation's `stripe_webhook_secret_parameter_name` names, as the tenant-foundation
+   README shows.
 
-tenant-foundation still owns the parameter: it creates it, sets its description and tags and
-ignores its value. This module ignores description and tags and only writes the value, so the two
-never drift each other. To adopt an endpoint made by hand, import it with an `import` block, set
-`write_webhook_secret = false`, and put its secret out of band as the tenant-foundation README
-shows.
+Upgrading from 2.82.0 or earlier, the module's own `removed` blocks forget the endpoint and the
+parameter without deleting either, so webhooks keep arriving. The old secret is still in old state
+versions: roll it in the dashboard, put the new value into SSM, and purge the old state versions.
+The webhook inputs are accepted, ignored and warned about by a check for one release.
 
 ## Inputs
 
@@ -143,11 +142,7 @@ shows.
 | `environment` | Environment key, as in tenant-foundation | required |
 | `stripe_account_id` | The product's Stripe account id, `acct_...` | required |
 | `live_mode` | Whether the provider's key is live; false for staging | `false` |
-| `stripe_webhook_url` | tenant-foundation's `stripe_webhook_url` | required |
-| `stripe_webhook_secret_parameter_name` | tenant-foundation's `stripe_webhook_secret_parameter_name` | required |
-| `write_webhook_secret` | Write the signing secret into the parameter | `true` |
-| `webhook_events` | Event types the endpoint receives; no wildcard | the five `webbpulse.integrations.stripe` handles |
-| `webhook_api_version` | API version events are rendered in | `null` |
+| `stripe_webhook_url`, `stripe_webhook_secret_parameter_name`, `write_webhook_secret`, `webhook_events`, `webhook_api_version` | Deprecated and ignored since 2.83.0 | `null` |
 | `products` | Map of products: name, description, tax code, unit label, statement descriptor, URL, marketing features | `{}` |
 | `meters` | Map of billing meters: display name, event name, aggregation, payload keys, time window | `{}` |
 | `prices` | Map of prices: flat, tiered or metered, recurring or one-time, lookup key, tax behavior | `{}` |
@@ -165,8 +160,7 @@ shows.
 | `price_lookup_keys` | Lookup keys by price key, for the prices that set one |
 | `meter_ids` | Meter ids by key |
 | `meter_event_names` | Meter event names by key |
-| `webhook_endpoint_id` | Webhook endpoint id |
-| `webhook_secret_parameter_name` | Parameter the signing secret was written to, or null |
+| `webhook_endpoint_id`, `webhook_secret_parameter_name` | Deprecated, always null since 2.83.0 |
 | `portal_configuration_id` | Portal configuration id, or null |
 | `tax_rate_ids` | Tax rate ids by key |
 
@@ -200,14 +194,12 @@ one-time setup per account and mode, recorded on the adopting product's ticket:
 - `tax_behavior`, once `inclusive` or `exclusive`, cannot change, and changing it replaces the
   price.
 - Destroying a product, a price, a tax rate or the portal configuration archives it; destroying a
-  meter deactivates it; destroying the webhook endpoint deletes it. Stripe keeps archived objects
+  meter deactivates it. Stripe keeps archived objects
   forever, so a product key, once used, should not be reused for something else.
 - A meter's `event_name` is unique per account among active meters; renaming a meter key replaces
   the meter, and the old one must deactivate before the new one with the same event name creates.
   Change the event name in the same step, or apply twice.
 - Test and live mode are separate object sets in one account. Staging and production keep separate
   state and separate ids; never share a `price_ids` value across environments.
-- The webhook endpoint must be reachable at `stripe_webhook_url` before Stripe sends events to it,
-  but creating it needs no reachability: Stripe only starts delivering.
 - Importing objects set up by hand (Standupless, STUP-35) is the adopting product's follow-up:
   add `import` blocks keyed by the module's map keys.

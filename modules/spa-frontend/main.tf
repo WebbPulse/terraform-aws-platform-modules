@@ -42,11 +42,6 @@ resource "aws_cloudfront_distribution" "this" {
         origin_protocol_policy = "https-only"
         origin_ssl_protocols   = ["TLSv1.2"]
       }
-
-      custom_header {
-        name  = var.access_gate.origin_verify_header_name
-        value = var.access_gate_origin_verify_header_value
-      }
     }
   }
 
@@ -251,4 +246,11 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = local.distribution_tags
+}
+
+check "deprecated_origin_verify_header_value_is_unset" {
+  assert {
+    condition     = var.access_gate_origin_verify_header_value == null
+    error_message = "access_gate_origin_verify_header_value is deprecated and ignored since 2.83.0: CloudFront no longer sends an origin verification header, and the gate's authorizer admits proxied API requests on the session cookie CloudFront already requires. Remove it from the module call; it is deleted in a later release."
+  }
 }

@@ -1,30 +1,24 @@
-resource "stripe_webhook_endpoint" "this" {
-  url            = var.stripe_webhook_url
-  enabled_events = var.webhook_events
-  api_version    = var.webhook_api_version
-  description    = "${local.name_prefix} billing webhook, managed by Terraform"
-  metadata       = local.metadata
+removed {
+  from = stripe_webhook_endpoint.this
 
   lifecycle {
-    postcondition {
-      condition     = self.livemode == var.live_mode
-      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
-    }
+    destroy = false
   }
 }
 
-resource "aws_ssm_parameter" "webhook_secret" {
-  count = var.write_webhook_secret ? 1 : 0
-
-  name             = var.stripe_webhook_secret_parameter_name
-  type             = "SecureString"
-  tier             = "Standard"
-  key_id           = "alias/aws/ssm"
-  overwrite        = true
-  value_wo         = stripe_webhook_endpoint.this.secret
-  value_wo_version = parseint(substr(sha256(stripe_webhook_endpoint.this.id), 0, 12), 16)
+removed {
+  from = aws_ssm_parameter.webhook_secret
 
   lifecycle {
-    ignore_changes = [description, tags]
+    destroy = false
+  }
+}
+
+check "deprecated_webhook_inputs_are_unset" {
+  assert {
+    condition = alltrue([
+      for v in [var.stripe_webhook_url, var.stripe_webhook_secret_parameter_name, var.write_webhook_secret, var.webhook_events, var.webhook_api_version] : v == null
+    ])
+    error_message = "stripe_webhook_url, stripe_webhook_secret_parameter_name, write_webhook_secret, webhook_events and webhook_api_version are deprecated and ignored since 2.83.0: the Stripe provider keeps a webhook endpoint's signing secret in Terraform state, so the module no longer manages the endpoint. Register it in the Stripe dashboard and put its secret in SSM out of band, then remove these inputs from the module call."
   }
 }

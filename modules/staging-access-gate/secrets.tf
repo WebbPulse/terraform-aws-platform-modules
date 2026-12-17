@@ -1,42 +1,27 @@
-resource "tls_private_key" "signing" {
-  algorithm = "RSA"
-  rsa_bits  = 2048
-}
-
-resource "random_password" "origin_verify" {
+ephemeral "random_password" "origin_verify" {
   length  = 48
   special = false
 }
 
-resource "aws_ssm_parameter" "signing_key" {
-  name        = "${local.ssm_prefix}/signing-private-key"
-  description = "RSA private key the login Lambda signs CloudFront cookies with. Its public half is aws_cloudfront_public_key ${var.name}-access-gate."
-  type        = "SecureString"
-  value       = tls_private_key.signing.private_key_pem
-  tier        = "Standard"
-}
-
-resource "aws_ssm_parameter" "client_secret" {
-  name        = "${local.ssm_prefix}/cognito-client-secret"
-  description = "Cognito app client secret for the ${var.name} access gate login Lambda."
-  type        = "SecureString"
-  value       = aws_cognito_user_pool_client.login.client_secret
-  tier        = "Standard"
-}
-
 resource "aws_ssm_parameter" "origin_verify" {
-  name        = "${local.ssm_prefix}/origin-verify"
-  description = "Value of the ${var.origin_verify_header_name} header CloudFront adds to API origin requests. The HTTP API authorizer admits only requests carrying it."
-  type        = "SecureString"
-  value       = random_password.origin_verify.result
-  tier        = "Standard"
+  name             = "${local.ssm_prefix}/origin-verify"
+  description      = "Value of the ${var.origin_verify_header_name} header a direct caller sends to the HTTP API. The authorizer admits a request carrying it or a valid session cookie. Written once per origin_verify_version and never stored in Terraform state."
+  type             = "SecureString"
+  value_wo         = ephemeral.random_password.origin_verify.result
+  value_wo_version = var.origin_verify_version
+  tier             = "Standard"
+}
+
+removed {
+  from = aws_ssm_parameter.signing_key
+
+  lifecycle {
+    destroy = false
+  }
 }
 
 data "aws_kms_alias" "ssm" {
   name = "alias/aws/ssm"
 
-  depends_on = [
-    aws_ssm_parameter.signing_key,
-    aws_ssm_parameter.origin_verify,
-  ]
+  depends_on = [aws_ssm_parameter.origin_verify]
 }

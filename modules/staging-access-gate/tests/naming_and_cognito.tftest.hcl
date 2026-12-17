@@ -43,7 +43,7 @@ run "every_resource_is_named_from_the_one_name_input" {
   }
 
   assert {
-    condition     = aws_lambda_function.login.function_name == "example-staging-access-gate-login" && aws_lambda_function.authorizer.function_name == "example-staging-access-gate-authorizer"
+    condition     = aws_lambda_function.login.function_name == "example-staging-access-gate-login" && aws_lambda_function.authorizer.function_name == "example-staging-access-gate-authorizer" && aws_lambda_function.keygen.function_name == "example-staging-access-gate-keygen"
     error_message = "Both Lambdas must be named from name, because the login function name is an output consumers grant invoke on and the authorizer name is how a responder finds the right logs."
   }
 
@@ -53,13 +53,13 @@ run "every_resource_is_named_from_the_one_name_input" {
   }
 
   assert {
-    condition     = aws_ssm_parameter.signing_key.name == "/example-staging/access-gate/signing-private-key" && aws_ssm_parameter.client_secret.name == "/example-staging/access-gate/cognito-client-secret" && aws_ssm_parameter.origin_verify.name == "/example-staging/access-gate/origin-verify"
-    error_message = "All three parameters must live under /<name>/access-gate/, which is the prefix the Lambda role policies are written against and the prefix a second application's gate cannot reach."
+    condition     = local.signing_key_parameter_name == "/example-staging/access-gate/signing-private-key" && jsondecode(aws_lambda_invocation.keygen.input).parameter_name == "/example-staging/access-gate/signing-private-key" && aws_ssm_parameter.origin_verify.name == "/example-staging/access-gate/origin-verify"
+    error_message = "Both parameters must live under /<name>/access-gate/, which is the prefix the Lambda role policies are written against and the prefix a second application's gate cannot reach."
   }
 
   assert {
-    condition     = aws_cloudfront_key_group.signing.name == "example-staging-access-gate" && aws_cloudfront_public_key.signing.name == "example-staging-access-gate"
-    error_message = "The key group and public key must be named from name: CloudFront requires both names to be unique per account, so a fixed name would let one staging environment break another."
+    condition     = aws_cloudfront_key_group.signing.name == "example-staging-access-gate" && aws_cloudfront_public_key.signing.name_prefix == "example-staging-access-gate-"
+    error_message = "The key group and public key must be named from name: CloudFront requires both names to be unique per account, so a fixed name would let one staging environment break another. The public key takes a prefix so a rotation can create the new key before it deletes the old one."
   }
 
   assert {
@@ -68,33 +68,77 @@ run "every_resource_is_named_from_the_one_name_input" {
   }
 }
 
-run "all_three_secrets_are_encrypted_parameters_rather_than_plain_strings" {
+run "no_gate_secret_reaches_state_or_plan" {
   command = plan
 
   assert {
-    condition     = aws_ssm_parameter.signing_key.type == "SecureString"
-    error_message = "The cookie signing private key must be a SecureString. Anyone who reads it can mint a signed cookie for any path and walk straight past the gate, so it must never sit in plaintext in Parameter Store."
-  }
-
-  assert {
-    condition     = aws_ssm_parameter.client_secret.type == "SecureString"
-    error_message = "The Cognito client secret must be a SecureString: it is half of what the code exchange authenticates with."
-  }
-
-  assert {
     condition     = aws_ssm_parameter.origin_verify.type == "SecureString"
-    error_message = "The origin verification value must be a SecureString, because it is the single shared secret that distinguishes a request CloudFront proxied from one an attacker sent straight at the API hostname."
+    error_message = "The origin verification value must be a SecureString: it admits a direct caller to the API without a session."
   }
 
   assert {
-    condition     = tls_private_key.signing.algorithm == "RSA" && tls_private_key.signing.rsa_bits == 2048
-    error_message = "CloudFront signed cookies are verified against an RSA public key, and 2048 bits is the size CloudFront accepts; an EC key or a shorter modulus is rejected outright when the public key is uploaded."
+    condition     = aws_ssm_parameter.origin_verify.value_wo == null
+    error_message = "The origin verification value must be written only through value_wo, which Terraform never records in plan or state."
   }
 
   assert {
-    condition     = random_password.origin_verify.special == false && random_password.origin_verify.length == 48
-    error_message = "The origin verification value travels as an HTTP header, so it must be long enough to be unguessable and free of characters that would need header encoding."
+    condition     = aws_ssm_parameter.origin_verify.value_wo_version == 1
+    error_message = "value_wo_version must default to 1, so the first apply writes the value once and later applies leave it alone."
   }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.login.generate_secret == false
+    error_message = "The login client must be a public client with PKCE. A client secret is stored in state by the Cognito provider, which is the leak PLAT-618 closes."
+  }
+
+  assert {
+    condition     = jsondecode(aws_lambda_invocation.keygen.input) == { parameter_name = "/example-staging/access-gate/signing-private-key" }
+    error_message = "The keygen invocation input must name the parameter and carry nothing else: whatever goes in the input is stored in state."
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.keygen.triggers == tomap({ signing_key_version = "1", parameter_name = "/example-staging/access-gate/signing-private-key" })
+    error_message = "The keygen invocation must re-run when signing_key_version or the parameter changes, and only then."
+  }
+}
+
+run "the_version_inputs_drive_rotation" {
+  command = plan
+
+  variables {
+    origin_verify_version = 3
+    signing_key_version   = 2
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.origin_verify.value_wo_version == 3
+    error_message = "value_wo_version must track origin_verify_version, which is the only way to write a new origin verification value."
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.keygen.triggers.signing_key_version == "2"
+    error_message = "A signing_key_version bump must change the keygen triggers, which replaces the invocation and generates a new key pair."
+  }
+}
+
+run "a_fractional_signing_key_version_is_rejected" {
+  command = plan
+
+  variables {
+    signing_key_version = 1.5
+  }
+
+  expect_failures = [var.signing_key_version]
+}
+
+run "a_zero_origin_verify_version_is_rejected" {
+  command = plan
+
+  variables {
+    origin_verify_version = 0
+  }
+
+  expect_failures = [var.origin_verify_version]
 }
 
 run "the_cookie_signing_material_is_published_without_publishing_the_key" {
@@ -108,27 +152,19 @@ run "the_cookie_signing_material_is_published_without_publishing_the_key" {
     }
   }
 
-  override_resource {
-    target          = aws_ssm_parameter.signing_key
-    override_during = plan
-    values = {
-      arn = "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key"
-    }
-  }
-
   assert {
     condition     = output.signing_key_ssm_parameter_name == "/example-staging/access-gate/signing-private-key"
     error_message = "The e2e suite reads the signing key from this parameter to mint its own session cookies, so the name must be an output rather than a path the caller rebuilds from the naming convention and silently gets wrong."
   }
 
   assert {
-    condition     = output.signing_key_ssm_parameter_name == aws_ssm_parameter.signing_key.name
-    error_message = "The output must be the parameter's own name attribute, so renaming the parameter can never leave a consumer granting ssm:GetParameter on a path that no longer exists."
+    condition     = output.signing_key_ssm_parameter_name == jsondecode(aws_lambda_invocation.keygen.input).parameter_name
+    error_message = "The output must be the parameter the keygen Lambda writes, so a consumer can never be granted ssm:GetParameter on a path nothing writes."
   }
 
   assert {
     condition     = output.signing_key_ssm_parameter_arn == "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key"
-    error_message = "The ARN is what a consumer writes into the e2e role's ssm:GetParameter statement, so it must be the parameter's own ARN. Neither it nor the name is sensitive and neither is marked so; marking them would force a consumer to launder them through a sensitive value to build an IAM policy."
+    error_message = "The ARN is what a consumer writes into the e2e role's ssm:GetParameter statement, so it must be the ARN of the parameter the keygen Lambda writes. Neither it nor the name is sensitive and neither is marked so; marking them would force a consumer to launder them through a sensitive value to build an IAM policy."
   }
 
   assert {
@@ -171,8 +207,8 @@ run "the_user_pool_is_invite_only_and_cannot_be_signed_up_to" {
   }
 
   assert {
-    condition     = aws_cognito_user_pool_client.login.generate_secret
-    error_message = "The app client must have a secret. The login Lambda is a confidential client doing a server side code exchange, and a public client would let anyone who knows the client id complete the flow."
+    condition     = aws_cognito_user_pool_client.login.generate_secret == false
+    error_message = "The app client must be public and bound by PKCE. A client secret would be stored in Terraform state; and the session cookie comes only from the login Lambda, which checks the id token audience and the allow list, so knowing the client id gets a caller nothing."
   }
 
   assert {

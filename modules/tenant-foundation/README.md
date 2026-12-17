@@ -23,18 +23,17 @@ It carries the pooled tenant key and its KEK store (Tyler's pooled-key decision 
 
 And the Stripe billing webhook endpoint:
 
-- a standard-tier SSM SecureString under the AWS managed `aws/ssm` key for the webhook signing
-  secret, named `/<product>/<environment>/stripe/webhook-signing-secret` by default. Terraform seeds
-  a placeholder once and ignores the value from then on; the real `whsec_` value is put out of band
-  from 1Password;
+- the name of the SSM SecureString the webhook signing secret lives in,
+  `/<product>/<environment>/stripe/webhook-signing-secret` by default. Since 2.83.0 the module does
+  not create it: the consumer creates it and puts the `whsec_` value in it out of band from
+  1Password, so the secret never enters Terraform state or a plan;
 - a managed policy granting `ssm:GetParameter` on that one parameter, attached to every role in
   `service_role_names`;
 - the URL to register as the product's Stripe webhook endpoint, `api_base_url` plus the shared route
   `/billing/stripe/webhook`.
 
 A product with no Stripe webhook, or one whose signing secret lives elsewhere, sets
-`stripe_webhook_enabled = false` and gets only the pooled key pieces: no parameter, no reader
-policy, and every `stripe_webhook_*` output is null.
+`stripe_webhook_enabled = false` and gets only the pooled key pieces: no reader policy, and every `stripe_webhook_*` output is null.
 
 The tenant-access role and the metering schedules land here in later releases (PLAT-244).
 
@@ -56,12 +55,14 @@ module "tenant_foundation" {
 }
 ```
 
-Then put the signing secret Stripe shows for the endpoint:
+Then create the parameter holding the signing secret Stripe shows for the endpoint. Run it again
+with the rolled value to rotate:
 
 ```sh
 op read "op://<Vault>/Stripe webhook staging/password" |
   aws ssm put-parameter --name /flag/staging/stripe/webhook-signing-secret \
-    --type SecureString --overwrite --value file:///dev/stdin
+    --type SecureString --tier Standard --key-id alias/aws/ssm --overwrite \
+    --value file:///dev/stdin
 ```
 
 ## Inputs
@@ -74,7 +75,7 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | `service_role_names` | Role names the reader policy is attached to, by position; must be empty when the webhook is off | `[]` |
 | `api_base_url` | https base URL of the API serving `POST /billing/stripe/webhook`, no trailing slash | `null` |
 | `stripe_webhook_secret_parameter_name` | Overrides the parameter name; must be null when the webhook is off | `null` |
-| `stripe_webhook_enabled` | Creates the signing secret parameter, the reader policy and its attachments | `true` |
+| `stripe_webhook_enabled` | Creates the reader policy for the signing secret and its attachments; the parameter is the consumer's | `true` |
 | `tags` | Tags on every resource | `{}` |
 
 ## Outputs
@@ -104,15 +105,13 @@ op read "op://<Vault>/Stripe webhook staging/password" |
   plan or take on-demand backups, because a copy outlives the shred.
 - Stripe webhook endpoints are not managed here. Register `stripe_webhook_url` in the Stripe
   dashboard (test mode for staging, live for production), one endpoint per product per environment.
-- The parameter's value is ignored after the create, so `terraform apply` never reverts a rotated
-  secret, and a replaced parameter (a renamed one) comes back holding the placeholder until the
-  secret is put again.
-- Setting `stripe_webhook_enabled = false` on a stack that already applied the module destroys the
-  parameter and the secret in it. If another stack writes into the same parameter, run
-  `terraform state rm 'module.<name>.aws_ssm_parameter.stripe_webhook_secret[0]'` before the apply
-  so Terraform forgets it instead; a root `removed` block cannot reach a resource the child module
-  still declares.
-- Since 2.82.0 the parameter and the reader policy sit at `[0]`. The module's own `moved` blocks
-  carry existing state there, so the upgrade plans a move and no change.
+- Since 2.83.0 the module no longer manages the parameter. Its own `removed` block with
+  `destroy = false` makes the upgrade forget the parameter without deleting it, so the live secret
+  keeps working. Earlier releases seeded a placeholder through Terraform, so old state versions in
+  the backend still hold it, and a stack that ever wrote the real value through Terraform holds that
+  too: roll the webhook secret in Stripe, put the new value with the command above, and purge the
+  old state versions.
+- Since 2.82.0 the reader policy sits at `[0]`. The module's own `moved` block carries existing
+  state there, so the upgrade plans a move and no change.
 - Reading the parameter with `WithDecryption` needs no KMS grant: the `aws/ssm` key policy allows
   any principal in the account through SSM.

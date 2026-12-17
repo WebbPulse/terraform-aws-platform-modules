@@ -116,8 +116,7 @@ module "frontend" {
     canonical_host = "none"
   }
 
-  access_gate                            = local.staging_gate_enabled ? module.staging_access_gate[0].spa_frontend_access_gate : null
-  access_gate_origin_verify_header_value = local.staging_gate_enabled ? module.staging_access_gate[0].origin_verify_header_value : null
+  access_gate = local.staging_gate_enabled ? module.staging_access_gate[0].spa_frontend_access_gate : null
 
   create_dns_records = true
   zone_id            = var.zone_id

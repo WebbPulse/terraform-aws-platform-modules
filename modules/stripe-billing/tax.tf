@@ -11,4 +11,11 @@ resource "stripe_tax_rate" "this" {
   tax_type     = each.value.tax_type
   description  = each.value.description
   metadata     = merge(local.metadata, { module_key = each.key })
+
+  lifecycle {
+    postcondition {
+      condition     = self.livemode == var.live_mode
+      error_message = "The provider's Stripe key is in the wrong mode for live_mode: staging takes a test-mode key and production a live-mode key."
+    }
+  }
 }

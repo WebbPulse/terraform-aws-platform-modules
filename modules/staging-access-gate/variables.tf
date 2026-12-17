@@ -132,9 +132,33 @@ variable "http_api_attached" {
 }
 
 variable "origin_verify_header_name" {
-  description = "Name of the header CloudFront adds to API origin requests and the HTTP API authorizer checks."
+  description = "Name of the header the HTTP API authorizer accepts, as an alternative to a session cookie, from direct callers that read the origin_verify SSM parameter at runtime. CloudFront no longer sends it since 2.83.0."
   type        = string
   default     = "x-origin-verify"
+}
+
+variable "origin_verify_version" {
+  description = "Version of the origin verification value in SSM. The value is generated ephemerally and written write-only, so Terraform state never holds it; it is written on the first apply and again each time this number changes. Raise it to rotate the value, then redeploy anything that reads the parameter at startup."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.origin_verify_version >= 1 && floor(var.origin_verify_version) == var.origin_verify_version
+    error_message = "origin_verify_version must be a whole number of one or more."
+  }
+}
+
+variable "signing_key_version" {
+  description = "Version of the RSA key pair that signs the gate's session cookies. The keygen Lambda generates the pair, writes the private half to SSM and returns only the public half, so Terraform state never holds the private key. It runs on the first apply and again each time this number changes. Raise it to rotate the key; every open session ends and viewers sign in again."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.signing_key_version >= 1 && floor(var.signing_key_version) == var.signing_key_version
+    error_message = "signing_key_version must be a whole number of one or more."
+  }
 }
 
 variable "invite_login_url" {

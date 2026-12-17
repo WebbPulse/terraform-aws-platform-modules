@@ -75,7 +75,7 @@ module.exports = async () => {
   const dir = path.join(__dirname, '..');
   const tf = fs.readdirSync(dir).filter((f) => f.endsWith('.tf')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
   const randomPasswords = [...tf.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(randomPasswords, ['origin_verify'], 'no random_password may exist for gate users: its result would sit in state (PLAT-597, SEC-56)');
+  assert.deepStrictEqual(randomPasswords, [], 'no random_password resource may exist: its result would sit in state (PLAT-597, PLAT-618, SEC-56)');
   const user = resourceBlock(tf, 'aws_cognito_user', 'allowed');
   assert(!/^\s*(password|temporary_password)\s*=/m.test(user), 'aws_cognito_user must not set password or temporary_password, both of which are stored in state');
   assert(/message_action\s*=\s*"SUPPRESS"/.test(user), 'gate users are created without a Cognito invitation');
