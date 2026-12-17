@@ -130,8 +130,18 @@ output "signing_key_pair_id" {
 }
 
 output "cookie_domain" {
-  description = "Domain the signed session cookies are scoped to, echoed back so a consumer passes the same value to anything minting cookies rather than restating the staging apex."
+  description = "Domain the signed session cookies are scoped to when cookie_scope is domain, echoed back so a consumer passes the same value to anything minting cookies rather than restating the staging apex. With cookie_scope host the cookies carry no Domain attribute; see signed_policy_resources."
   value       = var.cookie_domain
+}
+
+output "cookie_scope" {
+  description = "The cookie_scope the gate runs with, domain or host, echoed back so anything minting session cookies with the signing key sets the Domain attribute the same way the login Lambda does."
+  value       = var.cookie_scope
+}
+
+output "signed_policy_resources" {
+  description = "Every Resource the login Lambda signs a session policy for, and the only ones the HTTP API authorizer accepts: [\"https://*<cookie_domain>/*\"] with cookie_scope domain, or one https://<host>/* per site_host and additional_hosts entry with cookie_scope host. Anything minting session cookies signs one of these."
+  value       = local.signed_policy_resources
 }
 
 output "ci_reader_policy_statements" {

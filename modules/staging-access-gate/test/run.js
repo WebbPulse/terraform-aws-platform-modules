@@ -4,6 +4,7 @@ const gate = require('./gate.rendered.js');
 const { loadAuthorizer, loadAuthorizerWithoutConfig } = require('./package.js');
 const collision = require('./cookie_collision.js');
 const securityHeaders = require('./security_headers.js');
+const hostScope = require('./host_scope.js');
 
 /** Encodes a buffer in CloudFront's URL-safe base64 alphabet. */
 function cfsafe(b){return b.toString('base64').replace(/\+/g,'-').replace(/=/g,'_').replace(/\//g,'~');}
@@ -146,6 +147,7 @@ function ev(uri, opts={}) {
   await require('./session_required.js')(login, mk);
   await collision.loginTests(login, mk);
   await securityHeaders.loginTests(login, mk);
+  await hostScope.loginTests(login, mk, pub);
   r = await login.handler({...mk('/_auth/login'), requestContext:{http:{method:'POST'}}}); assert.strictEqual(r.statusCode, 405);
   console.log('login lambda tests passed');
 
@@ -228,6 +230,7 @@ function ev(uri, opts={}) {
   assert.deepStrictEqual(await broken.handler(areq({headers:{'x-origin-verify':'S3CRET'}})), {isAuthorized:true}, 'the origin header is unaffected by a missing config file');
 
   await collision.authorizerTests(auth, gateCookies, signPolicy);
+  await hostScope.authorizerTests(loadAuthorizer, signPolicy, gateCookies, areq, apub);
   console.log('authorizer tests passed');
 
   await require('./identity_jwt.js')({

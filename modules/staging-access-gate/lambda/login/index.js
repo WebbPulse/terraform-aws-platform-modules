@@ -154,20 +154,33 @@ function cookie(name, value, attrs) {
   return parts.join('; ');
 }
 
+/** True when COOKIE_SCOPE asks for host-only cookies signed for the one host that issued them. */
+function hostScoped() {
+  return env.COOKIE_SCOPE === 'host';
+}
+
+/** Returns the Domain attribute for session cookies: none when host scoped, COOKIE_DOMAIN otherwise. */
+function sessionCookieDomain() {
+  return hostScoped() ? undefined : env.COOKIE_DOMAIN;
+}
+
 /** Returns Set-Cookie values that expire every signed session cookie. */
 function clearedSessionCookies() {
-  return SESSION_COOKIES.map((name) => cookie(name, '', { domain: env.COOKIE_DOMAIN, maxAge: 0 }));
+  return SESSION_COOKIES.map((name) => cookie(name, '', { domain: sessionCookieDomain(), maxAge: 0 }));
 }
 
 /**
- * Lists every strict parent of COOKIE_DOMAIN that still has at least two labels,
- * nearest first: staging.app.example.com gives app.example.com and example.com.
- * A gate on one of these domains issues cookies the browser also sends here.
+ * Lists every domain whose session cookies this gate never issues but the browser
+ * still sends here, nearest first. That is every strict parent of COOKIE_DOMAIN
+ * with at least two labels: staging.app.example.com gives app.example.com and
+ * example.com, where a gate on a parent environment would issue them. When host
+ * scoped it is COOKIE_DOMAIN itself as well, so a domain cookie left from before
+ * the switch to host-only cookies is expired rather than doubling the set.
  */
 function parentCookieDomains() {
   const labels = String(env.COOKIE_DOMAIN || '').toLowerCase().split('.').filter(Boolean);
   const out = [];
-  for (let i = 1; i <= labels.length - 2; i += 1) {
+  for (let i = hostScoped() ? 0 : 1; i <= labels.length - 2; i += 1) {
     out.push(labels.slice(i).join('.'));
   }
   return out;
@@ -277,19 +290,28 @@ function page(title, message) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${PAGE_STYLE}</style></head><body><h1>${title}</h1><p>${message}</p></body></html>`;
 }
 
-/** Signs a CloudFront custom policy for the cookie domain and returns the session cookies. */
-function signedCookies(signingKey) {
+/**
+ * Signs a CloudFront custom policy and returns the session cookies. The policy
+ * covers every host under COOKIE_DOMAIN and the cookies carry that Domain, unless
+ * COOKIE_SCOPE is host: then the policy covers `host` alone and the cookies are
+ * host-only, so no other host ever receives them.
+ *
+ * @param {crypto.KeyObject | string} signingKey The gate's RSA private key.
+ * @param {string} host The viewer host completing sign-in, already checked against ALLOWED_HOSTS.
+ * @returns {string[]} Set-Cookie values for the policy, signature and key pair id.
+ */
+function signedCookies(signingKey, host) {
   const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
   const policy = JSON.stringify({
     Statement: [
       {
-        Resource: `https://*${env.COOKIE_DOMAIN}/*`,
+        Resource: hostScoped() ? `https://${host}/*` : `https://*${env.COOKIE_DOMAIN}/*`,
         Condition: { DateLessThan: { 'AWS:EpochTime': expires } },
       },
     ],
   });
   const signature = crypto.createSign('RSA-SHA1').update(policy, 'utf8').sign(signingKey);
-  const attrs = { domain: env.COOKIE_DOMAIN, maxAge: SESSION_SECONDS };
+  const attrs = { domain: sessionCookieDomain(), maxAge: SESSION_SECONDS };
   return [
     cookie('CloudFront-Policy', cloudFrontSafeBase64(Buffer.from(policy, 'utf8')), attrs),
     cookie('CloudFront-Signature', cloudFrontSafeBase64(signature), attrs),
@@ -402,7 +424,7 @@ async function callback(event) {
     ip: viewerIp(event),
     user_agent: String(header(event, 'user-agent') || '').slice(0, 256),
   }));
-  return redirect(`https://${host}${next}`, [clearState, ...evictedParentCookies(event), ...signedCookies(signingKey)]);
+  return redirect(`https://${host}${next}`, [clearState, ...evictedParentCookies(event), ...signedCookies(signingKey, host)]);
 }
 
 /** Clears the session cookies and redirects to the Cognito logout endpoint. */

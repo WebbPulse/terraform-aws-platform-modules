@@ -23,6 +23,31 @@ variable "cookie_domain" {
   }
 }
 
+variable "cookie_scope" {
+  description = <<-EOT
+    How widely the signed session cookies reach. "domain", the default, is what every release before
+    this one did: the cookies carry Domain=<cookie_domain> and the signed policy covers
+    https://*<cookie_domain>/*, so every host under the staging apex, including a separate api.* host
+    the HTTP API authorizer guards, shares one sign-in.
+
+    "host" issues host-only cookies with no Domain attribute, and signs a policy that covers only
+    https://<host>/* for the host that completed sign-in, site_host or one of additional_hosts. No
+    other host ever receives them, so a browser reaches the API only same-origin, through
+    spa-frontend's API proxy (access_gate.api_origin_domain_name) at <site_host><api_path_prefix>.
+    The HTTP API authorizer accepts a policy for any of those hosts. A domain-scoped set left in a
+    browser from before the switch is expired at its next sign-in.
+  EOT
+
+  type     = string
+  default  = "domain"
+  nullable = false
+
+  validation {
+    condition     = contains(["domain", "host"], var.cookie_scope)
+    error_message = "cookie_scope must be domain or host."
+  }
+}
+
 variable "site_host" {
   description = "Hostname the browser lands on after sign-in and the host the Cognito redirect URI is built from, for example www.staging.carmodpicker.com. It must be cookie_domain itself or a subdomain of it."
   type        = string
