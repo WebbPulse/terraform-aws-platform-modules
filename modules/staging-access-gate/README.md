@@ -48,6 +48,7 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `auth_path_prefix` | URI prefix routed to the login Lambda | `"/_auth/"` |
 | `api_path_prefix` | URI prefix the viewer-request function treats as API traffic | `"/api/"` |
 | `viewer_request_handler_js` | JavaScript defining `function appHandler(event)`, run before the gate check | `""` |
+| `viewer_request_handlers` | Extra viewer-request functions, one per key, each with its own `handler_js` and at most one KeyValueStore in `key_value_store_arns`, for gating several distributions | `{}` |
 | `cloudfront_distribution_arn` | Narrows the login function URL invoke permission to one distribution | `null` |
 | `http_api_id` | HTTP API to attach the origin-verify REQUEST authorizer to | `null` |
 | `http_api_attached` | Plan time known override for whether that authorizer is created; null derives it from `http_api_id` | `null` |
@@ -113,6 +114,8 @@ not start with `ey`, which is where a JWT header begins.
 | `identity_jwt_route_keys` | The route keys it requires a token on, sorted; empty when nothing is enforced |
 | `authorizer_function_arn` | Unqualified ARN of the authorizer Lambda, whose package carries `identity_jwt_config.json` |
 | `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters and the authorizer's identity route config: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only, and `lambda:GetFunction` on the unqualified authorizer ARN |
+| `viewer_request_function_arns` | Map of `viewer_request_handlers` key to that key's viewer-request function ARN |
+| `spa_frontend_access_gates` | Map of `viewer_request_handlers` key to a `spa_frontend_access_gate` object carrying that key's function |
 | `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes |
 
 ## Wiring a CI role and `spa-frontend`
@@ -185,6 +188,26 @@ domain-scoped set in browsers until it expires; the login Lambda expires it on `
 the next sign-in, since two sets on one request are refused by CloudFront. Anything minting cookies
 with the signing key, such as an e2e suite, reads `cookie_scope` and `signed_policy_resources` to
 mint the same shape.
+
+## Several distributions
+
+One gate can sign viewers in for several CloudFront distributions. Each key of
+`viewer_request_handlers` gets its own viewer-request function, `<name>-access-gate-<key>`, running
+that key's `handler_js` ahead of the same gate check. A handler that routes by host can read a
+CloudFront KeyValueStore: list the store in `key_value_store_arns` (one per function, a CloudFront
+limit), start `handler_js` with `import cf from 'cloudfront';`, and call `cf.kvs().get(...)`.
+Associate `viewer_request_function_arns[<key>]` with that distribution's default, login and unsigned
+fallback behaviors, or hand `spa_frontend_access_gates[<key>]` to its `spa-frontend`. Every
+distribution routes `auth_path_pattern` to `login_origin_domain_name` and trusts `key_group_id`.
+Leave `cloudfront_distribution_arn` null, since that narrows the login function URL to one
+distribution.
+
+The cookies stay `Domain=<cookie_domain>`, so every host must sit under `cookie_domain` and
+`cookie_scope` must stay `"domain"`. A host that is not `site_host` or in `additional_hosts`, such as
+`acme.status.staging.example.com` under a wildcard alias, cannot be a Cognito callback URL. Its
+login request is sent to `site_host` with its full URL as `next`; sign-in completes there and the
+viewer lands back on the host that asked. The `staging-access-gate-multi-distribution` example gates
+a dashboard and a KeyValueStore-routed wildcard status distribution this way.
 
 ## Secrets and Terraform state
 

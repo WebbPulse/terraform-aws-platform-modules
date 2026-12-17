@@ -22,6 +22,23 @@ resource "aws_cloudfront_origin_access_control" "login" {
   signing_protocol                  = "sigv4"
 }
 
+resource "aws_cloudfront_function" "handler" {
+  for_each = var.viewer_request_handlers
+
+  name    = "${var.name}-access-gate-${each.key}"
+  runtime = "cloudfront-js-2.0"
+  comment = "Sends viewers without a live access gate session to ${var.auth_path_prefix}login; runs the ${each.key} application handler first."
+  publish = true
+
+  key_value_store_associations = length(each.value.key_value_store_arns) > 0 ? each.value.key_value_store_arns : null
+
+  code = templatefile("${path.module}/cloudfront_functions/gate.js.tftpl", {
+    app_handler = each.value.handler_js == "" ? local.default_app_handler : each.value.handler_js
+    auth_prefix = var.auth_path_prefix
+    api_prefix  = var.api_path_prefix
+  })
+}
+
 resource "aws_cloudfront_function" "gate" {
   name    = "${var.name}-access-gate"
   runtime = "cloudfront-js-2.0"

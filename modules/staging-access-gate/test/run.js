@@ -5,6 +5,7 @@ const { loadAuthorizer, loadAuthorizerWithoutConfig } = require('./package.js');
 const collision = require('./cookie_collision.js');
 const securityHeaders = require('./security_headers.js');
 const hostScope = require('./host_scope.js');
+const multiDistribution = require('./multi_distribution.js');
 
 /** Encodes a buffer in CloudFront's URL-safe base64 alphabet. */
 function cfsafe(b){return b.toString('base64').replace(/\+/g,'-').replace(/=/g,'_').replace(/\//g,'~');}
@@ -50,6 +51,7 @@ function ev(uri, opts={}) {
   assert.strictEqual(r.uri, '/_auth/session-required', 'the sign-in-required page stays reachable without a session');
   await collision.gateTests(gate, ev, policyCookie);
   await securityHeaders.gateTests(gate, ev);
+  await multiDistribution.gateTests(ev, cookies);
   console.log('gate function tests passed');
 
   const key = crypto.generateKeyPairSync('rsa', {modulusLength: 2048});
@@ -148,6 +150,7 @@ function ev(uri, opts={}) {
   await collision.loginTests(login, mk);
   await securityHeaders.loginTests(login, mk);
   await hostScope.loginTests(login, mk, pub);
+  await multiDistribution.loginTests(login, mk);
   r = await login.handler({...mk('/_auth/login'), requestContext:{http:{method:'POST'}}}); assert.strictEqual(r.statusCode, 405);
   console.log('login lambda tests passed');
 

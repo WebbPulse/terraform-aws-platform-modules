@@ -119,19 +119,52 @@ function viewerIp(event) {
   return colon > 0 ? raw.slice(0, colon) : raw;
 }
 
+/** Returns the lowercased host x-forwarded-host names, without a port, or an empty string. */
+function forwardedHost(event) {
+  return (header(event, 'x-forwarded-host') || '').toLowerCase().split(':')[0];
+}
+
 /**
  * Resolves the host the viewer used from x-forwarded-host, falling back to
  * SITE_HOST so a spoofed header cannot steer a redirect.
  */
 function viewerHost(event) {
-  const forwarded = (header(event, 'x-forwarded-host') || '').toLowerCase().split(':')[0];
+  const forwarded = forwardedHost(event);
   return ALLOWED_HOSTS.has(forwarded) ? forwarded : env.SITE_HOST;
 }
 
-/** Accepts only same-site absolute-path targets, collapsing anything else to the site root. */
+/** True when `host` is COOKIE_DOMAIN or one of its subdomains, so the domain-scoped cookies reach it. */
+function underCookieDomain(host) {
+  const domain = String(env.COOKIE_DOMAIN || '').toLowerCase();
+  return domain !== '' && (host === domain || host.endsWith(`.${domain}`));
+}
+
+/**
+ * True when a login request arrived on a host that shares the session cookies
+ * but cannot be a Cognito callback: a host under COOKIE_DOMAIN that is not one of
+ * ALLOWED_HOSTS, such as a wildcard status page served by a second gated
+ * distribution. Never true when host scoped, since such a host would not receive
+ * the cookies.
+ */
+function needsSiteHostLogin(event) {
+  const forwarded = forwardedHost(event);
+  return !hostScoped() && forwarded !== '' && !ALLOWED_HOSTS.has(forwarded) && underCookieDomain(forwarded);
+}
+
+/**
+ * Accepts an absolute-path target on the signing host, or, unless host scoped, an
+ * https URL on a host under COOKIE_DOMAIN with no credentials or port. Anything
+ * else, and anything under the auth prefix, collapses to the site root.
+ *
+ * @param {unknown} value The requested next target.
+ * @returns {string} A path starting with a single slash, or an https URL.
+ */
 function safeNext(value) {
   if (typeof value !== 'string' || value === '') {
     return '/';
+  }
+  if (value.startsWith('https://') && !hostScoped()) {
+    return safeCrossHostNext(value);
   }
   if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\') || value.includes('\\')) {
     return '/';
@@ -140,6 +173,23 @@ function safeNext(value) {
     return '/';
   }
   return value;
+}
+
+/** Validates an https next target on another host under COOKIE_DOMAIN, returning '/' for anything else. */
+function safeCrossHostNext(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return '/';
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || value.includes('\\')) {
+    return '/';
+  }
+  if (!underCookieDomain(url.hostname) || url.pathname.startsWith(AUTH_PREFIX)) {
+    return '/';
+  }
+  return `${url.origin}${url.pathname}${url.search}`;
 }
 
 /** Builds a Secure, HttpOnly, SameSite=Lax Set-Cookie value. */
@@ -321,14 +371,20 @@ function signedCookies(signingKey, host) {
 
 /**
  * Starts sign-in: stores the state, next target and PKCE verifier in a short-lived
- * HttpOnly cookie and redirects to Cognito with the S256 challenge.
+ * HttpOnly cookie and redirects to Cognito with the S256 challenge. A request on a
+ * host that cannot be a callback but shares the cookies is first sent to SITE_HOST's
+ * login with its full URL as next, so the state cookie and the callback share a host.
  *
  * @param {object} event The payload 2.0 Lambda function URL event.
- * @returns {object} A 302 to the Cognito authorize endpoint.
+ * @returns {object} A 302 to the Cognito authorize endpoint, or to SITE_HOST's login.
  */
 function login(event) {
-  const host = viewerHost(event);
   const next = safeNext((event.queryStringParameters || {}).next);
+  if (needsSiteHostLogin(event)) {
+    const target = next.startsWith('https://') ? next : `https://${forwardedHost(event)}${next}`;
+    return redirect(`https://${env.SITE_HOST}${AUTH_PREFIX}login?next=${encodeURIComponent(target)}`, []);
+  }
+  const host = viewerHost(event);
   const state = crypto.randomBytes(24).toString('base64url');
   const { verifier, challenge } = pkcePair();
   const redirectUri = `https://${host}${AUTH_PREFIX}callback`;
@@ -424,7 +480,8 @@ async function callback(event) {
     ip: viewerIp(event),
     user_agent: String(header(event, 'user-agent') || '').slice(0, 256),
   }));
-  return redirect(`https://${host}${next}`, [clearState, ...evictedParentCookies(event), ...signedCookies(signingKey, host)]);
+  const location = next.startsWith('https://') ? next : `https://${host}${next}`;
+  return redirect(location, [clearState, ...evictedParentCookies(event), ...signedCookies(signingKey, host)]);
 }
 
 /** Clears the session cookies and redirects to the Cognito logout endpoint. */

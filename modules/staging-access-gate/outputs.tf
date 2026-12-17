@@ -3,6 +3,16 @@ output "key_group_id" {
   value       = aws_cloudfront_key_group.signing.id
 }
 
+output "viewer_request_function_arns" {
+  description = "ARN of the viewer-request function for each viewer_request_handlers key, keyed the same way. Associate each with the default behavior, the login behavior and any unsigned fallback behavior of the distribution that key gates. Empty when viewer_request_handlers is."
+  value       = { for k, f in aws_cloudfront_function.handler : k => f.arn }
+}
+
+output "spa_frontend_access_gates" {
+  description = "spa_frontend_access_gate for each viewer_request_handlers key, with viewer_request_function_arn set to that key's function, so each gated distribution takes its own object. Empty when viewer_request_handlers is."
+  value       = { for k, f in aws_cloudfront_function.handler : k => merge(local.spa_frontend_access_gate, { viewer_request_function_arn = f.arn }) }
+}
+
 output "viewer_request_function_arn" {
   description = "CloudFront Function to associate as viewer-request on the default behavior, on the login behavior, and on any unsigned fallback behavior such as /index.html."
   value       = aws_cloudfront_function.gate.arn

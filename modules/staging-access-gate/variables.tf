@@ -123,6 +123,63 @@ variable "viewer_request_handler_js" {
   default     = ""
 }
 
+variable "viewer_request_handlers" {
+  description = <<-EOT
+    Extra viewer-request functions, one per key, for gating more distributions than the one
+    viewer_request_function_arn serves. Each is the same gate as that function, with its own
+    application handler and optionally one CloudFront KeyValueStore associated. Empty, the default,
+    creates nothing, and the single function stays exactly as it was.
+
+    Fields:
+      handler_js            JavaScript defining `function appHandler(event)`, with the same
+                            contract as viewer_request_handler_js. Empty means a pass-through
+                            handler. A handler that reads its store starts with
+                            `import cf from 'cloudfront';` and calls `cf.kvs()`
+      key_value_store_arns  at most one KeyValueStore ARN to associate with this function;
+                            CloudFront Functions allow one store per function
+
+    Every function signs viewers in through the same login Lambda and cookies, so the hosts each
+    distribution serves must sit under cookie_domain and cookie_scope must stay "domain" for them to
+    share one sign-in. A host that is not site_host or an additional_hosts entry cannot be a Cognito
+    callback, so its login request is sent to site_host with the full URL as next, and the viewer
+    lands back on it after sign-in. Leave cloudfront_distribution_arn null so the login function URL
+    admits every distribution that routes to it.
+
+    The function is named <name>-access-gate-<key>, which CloudFront caps at 64 characters.
+  EOT
+
+  type = map(object({
+    handler_js           = optional(string, "")
+    key_value_store_arns = optional(list(string), [])
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for k in keys(var.viewer_request_handlers) : can(regex("^[a-z0-9][a-z0-9-]*$", k))])
+    error_message = "Every viewer_request_handlers key must be lowercase letters, digits and hyphens, starting with a letter or digit."
+  }
+
+  validation {
+    condition     = alltrue([for k in keys(var.viewer_request_handlers) : length("${var.name}-access-gate-${k}") <= 64])
+    error_message = "Every viewer_request_handlers key must keep <name>-access-gate-<key> within CloudFront's 64 character function name limit."
+  }
+
+  validation {
+    condition     = alltrue([for h in values(var.viewer_request_handlers) : length(h.key_value_store_arns) <= 1])
+    error_message = "A viewer_request_handlers entry may associate at most one KeyValueStore: CloudFront Functions allow one store per function."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for h in values(var.viewer_request_handlers) : [
+        for a in h.key_value_store_arns : can(regex("^arn:aws[a-z-]*:cloudfront::[0-9]{12}:key-value-store/[0-9a-f-]+$", a))
+      ]
+    ]))
+    error_message = "Every key_value_store_arns entry must be a CloudFront KeyValueStore ARN, arn:aws:cloudfront::<account>:key-value-store/<id>."
+  }
+}
+
 variable "cloudfront_distribution_arn" {
   description = "Optional ARN of the distribution that fronts the login Lambda, used to narrow the function URL invoke permission to that one distribution. Leave null when the same distribution consumes this module's outputs: referencing it here would be a dependency cycle, so the permission then admits any distribution in the account (arn:aws:cloudfront::<account>:distribution/*), which in a single-application staging account is the same set."
   type        = string
