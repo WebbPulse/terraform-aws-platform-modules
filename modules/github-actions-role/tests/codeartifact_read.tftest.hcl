@@ -29,6 +29,31 @@ run "codeartifact_reader_contract" {
       python = {}
     }
   }
+
+  override_resource {
+    target          = aws_codeartifact_domain.this
+    override_during = plan
+    values = {
+      arn   = "arn:aws:codeartifact:us-west-2:432410731887:domain/webbpulse"
+      owner = "432410731887"
+    }
+  }
+
+  override_resource {
+    target          = aws_codeartifact_repository.tier0
+    override_during = plan
+    values = {
+      arn = "arn:aws:codeartifact:us-west-2:432410731887:repository/webbpulse/python"
+    }
+  }
+
+  override_data {
+    target          = data.aws_codeartifact_repository_endpoint.this
+    override_during = plan
+    values = {
+      repository_endpoint = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/"
+    }
+  }
 }
 
 run "the_defaults_render_exactly_the_hand_written_product_statements" {
@@ -100,23 +125,30 @@ run "the_read_statements_match_the_codeartifact_module_reader_contract" {
   command = plan
 
   variables {
-    codeartifact_read = {}
+    codeartifact_read = {
+      repositories = ["python"]
+    }
   }
 
   assert {
     condition = jsonencode([
-      for s in jsondecode(aws_iam_policy.this["codeartifact_read"].policy).Statement : s.Action if s.Sid == "CodeArtifactRead"
-    ][0]) == jsonencode(run.codeartifact_reader_contract.consumer_policy_statements[1].Action)
-    error_message = "CodeArtifactRead must grant exactly the codeartifact module's default reader_repository_actions, so the reader contract has one definition."
-  }
-
-  assert {
-    condition = jsonencode([
-      for s in jsondecode(aws_iam_policy.this["codeartifact_read"].policy).Statement : { Sid = s.Sid, Action = s.Action, Condition = try(s.Condition, null) } if s.Sid != "CodeArtifactRead"
+      for s in jsondecode(aws_iam_policy.this["codeartifact_read"].policy).Statement : {
+        Sid       = s.Sid
+        Effect    = s.Effect
+        Action    = flatten([s.Action])
+        Resource  = flatten([s.Resource])
+        Condition = try(s.Condition, null)
+      }
       ]) == jsonencode([
-      for s in run.codeartifact_reader_contract.consumer_policy_statements : { Sid = s.Sid, Action = one(s.Action), Condition = try(s.Condition, null) } if s.Sid != "CodeArtifactRead"
+      for s in run.codeartifact_reader_contract.consumer_policy_statements : {
+        Sid       = s.Sid
+        Effect    = s.Effect
+        Action    = flatten([s.Action])
+        Resource  = flatten([s.Resource])
+        Condition = try(s.Condition, null)
+      }
     ])
-    error_message = "CodeArtifactToken and CodeArtifactBearerToken must carry the codeartifact module's sids, actions and bearer token condition."
+    error_message = "The preset must render exactly the codeartifact module's consumer_policy_statements, whole statements including every repository and package ARN, so the reader contract has one definition."
   }
 }
 
