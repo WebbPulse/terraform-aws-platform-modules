@@ -35,6 +35,10 @@ resource "aws_apigatewayv2_integration" "this" {
   integration_uri        = each.value.lambda_invoke_arn
   payload_format_version = each.value.payload_format_version
   timeout_milliseconds   = each.value.timeout_milliseconds
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_apigatewayv2_route" "this" {
@@ -47,6 +51,8 @@ resource "aws_apigatewayv2_route" "this" {
   authorizer_id      = each.value.lambda_authorizer != null ? aws_apigatewayv2_authorizer.lambda[each.value.lambda_authorizer].id : each.value.authorizer_id
 
   authorization_scopes = each.value.authorization_scopes
+
+  depends_on = [aws_lambda_permission.this]
 
   lifecycle {
     precondition {
@@ -102,4 +108,8 @@ resource "aws_lambda_permission" "this" {
   qualifier     = each.value.lambda_qualifier
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

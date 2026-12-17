@@ -42,6 +42,8 @@ resource "aws_apigatewayv2_route" "identity_jwt" {
 
   authorization_scopes = each.value.authorization_scopes
 
+  depends_on = [aws_lambda_permission.this]
+
   lifecycle {
     precondition {
       condition     = contains(keys(var.integrations), each.value.integration)

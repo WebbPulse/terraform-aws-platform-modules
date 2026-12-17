@@ -118,6 +118,28 @@ the staging wiring is unchanged.
 `lambda_invoke_arn`. `result_ttl_seconds` defaults to 0, the uncached path, and caching needs
 `identity_sources`.
 
+## Moving routes onto a new integration
+
+One apply can move routes from one integration to another and remove the old one, for example
+consolidating several Lambda backends into one monolith. The integrations and their invoke
+permissions are `create_before_destroy`, and every route waits on the permissions, so the apply
+runs in this order: create the new integration and its permission, retarget the routes, then
+delete the old permissions and integrations. No route is ever left on an integration that has lost
+its permission, and the old integration is never deleted while a route still names it, which API
+Gateway refuses with `409 ConflictException ... referenced by the following Routes`.
+
+The route-to-permission ordering is read from the dependencies Terraform records in state, which
+only an apply on 2.84.0 or later writes; the bump's own apply writes them even when it changes no
+resource. Take the module bump in an apply of its own before the first move after upgrading. Folded into the bump, the move still never hits the 409, but an old
+permission can be deleted a few seconds before its routes retarget.
+
+A new permission is created before the one it replaces is deleted, so the two must not share a
+`statement_id` on the same function and qualifier, or the create fails with
+`ResourceConflictException`. Renaming the default integration's key while keeping its function is
+the usual way to hit it, since both keys resolve to `lambda_permission_statement_id`. Set the new
+entry's own `lambda_permission_statement_id` to a different value for that move. The failure is
+safe: the routes wait on the permission, so nothing has moved when it fails.
+
 ## Granting the e2e suite its reads
 
 The shared `webbpulse.e2e` suite reads the live routes and authorizers with `apigateway:GET` and
@@ -330,14 +352,14 @@ identity_jwt = object({
   argument` rather than deferring it. Pass `dns_record_enabled` as a literal boolean from the switch
   the consumer already knows, for example its custom domain flag, and a fresh account creates the
   zone and the record in one apply. Leave it null and the count derives from the id as before.
-- Changing `lambda_permission_statement_id` replaces the permission, a moment with no permission at
-  all.
+- Changing `lambda_permission_statement_id` replaces the permission. The new statement is created
+  before the old one is deleted, so invokes never lapse.
 - An alias behind an integration needs `lambda_qualifier` as well as the alias's invoke ARN. A
   permission on the unqualified function does not cover an invoke of `function:<name>:<alias>`, so
   without it every request is a 500 with `Invalid permissions on Lambda function` in the access log.
   `lambda-api` publishes the matching fields as its `http_api_integration` output.
   `lambda_qualifier` is ForceNew on the permission: setting or changing it later replaces the
-  permission, a moment with no permission at all, so set it from the first apply.
+  permission, creating the new grant before deleting the old one.
 - The permission's `statement_id` stays stable as integrations are added. The default integration,
   or the only one, uses `lambda_permission_statement_id` itself, and the others append `-<key>`. An
   entry's own `lambda_permission_statement_id` overrides both. When moving a function from another
