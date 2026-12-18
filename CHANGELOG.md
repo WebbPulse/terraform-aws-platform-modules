@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.94.0
+
+Targets 2.94.0.
+
+### `staging-access-gate`: publish the CloudFront key pair id to SSM beside the signing key
+
+**Plan change**: one new resource (PLAT-763). A String parameter `<ssm prefix>/signing-key-pair-id`
+now holds the id of the gate's CloudFront public key, next to the `signing-private-key`
+SecureString. Its value follows `aws_cloudfront_public_key.signing`, so a key rotation updates both
+in the same apply. A CI job that signs CloudFront cookies, such as shared e2e signing in through the
+gate, can then read the id from SSM instead of taking it from a workflow input or a Terraform output.
+`ci_reader_policy_statements` adds the parameter to its `ReadGateParameters` statement. The new
+outputs `signing_key_pair_id_ssm_parameter_name` and `signing_key_pair_id_ssm_parameter_arn` name it.
+The public key, key group and viewer-request functions are unchanged, and no session cookie is
+invalidated.
+
 ## 2.93.0
 
 Targets 2.93.0.
@@ -50,20 +66,9 @@ lists every claim the trust policy admits.
 
 ## 2.91.0
 
-Targets 2.91.0.
-
-### `stripe-billing`: `adjustable_quantity.minimum` defaults to 1
-
-**No plan change** for existing callers whose portal already applied (PLAT-692). The
-`minimum` attribute of `portal.plan_switching.adjustable_quantity` now defaults to 1 instead of
-`null`, at the input default `{ enabled = false }` and whenever a caller leaves `minimum` unset.
-Stripe stores `minimum = 1` on every plan-switching product, even with quantities disabled, so a
-module that sent `null` failed the apply with `Provider produced inconsistent result after apply`
-on `adjustable_quantity.minimum` the first time a product joined plan switching (STUP-941). The
-configuration now matches what Stripe already holds, so a portal that applied before plans nothing
-new, and adding a product converges in one apply. A caller who set `minimum` explicitly, such as
-Standupless's `{ enabled = false, minimum = 1 }` workaround, sees no change and can drop the
-override.
+`stripe-billing`: `portal.plan_switching.adjustable_quantity.minimum` defaults to 1, matching what
+Stripe stores, so adding a product to plan switching converges in one apply (PLAT-692, STUP-941).
+No plan change for portals that already applied.
 
 ## 2.90.0
 
