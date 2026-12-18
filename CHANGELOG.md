@@ -7,6 +7,31 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.92.0
+
+Targets 2.92.0.
+
+### `spa-frontend`: serve an API same-origin through the distribution
+
+**No plan change** for existing callers (PLAT-767). A new `api_origin` input, default `null`, adds
+a custom origin for an API host and a first ordered behavior for `path_pattern` (default `/api/*`).
+The behavior allows all methods, uses the managed CachingDisabled and AllViewerExceptHostHeader
+policies, and compresses responses. A browser then reaches the API on the site's own host, with no
+CORS preflight and over HTTP/2 or HTTP/3 (STUP-1122). The new `api_origin_custom_headers` input is
+sensitive and adds headers such as an origin verification secret.
+
+CloudFront error responses apply to the whole distribution and would turn the API's 403 and 404
+into the SPA shell. With `api_origin` set, the module therefore renders none and grants
+`s3:ListBucket`. It refuses `not_found_page_path` and `access_gate.sign_spa_shell` alongside it.
+SPA routing moves into the viewer-request function: the new
+`viewer_request_function.prerendered_paths` sends each listed route to `<route>/index.html` and
+every other extensionless path to `/index.html`. Leaving it null renders the function byte for byte
+as before.
+
+Behind an `access_gate`, the API behavior and the default behavior carry no `trusted_key_groups`,
+and the 403 sign-in page is dropped. The gate function's redirect and the API's gate authorizer
+enforce the session instead.
+
 ## 2.91.0
 
 Targets 2.91.0.
@@ -48,20 +73,10 @@ modules ship moves from `nodejs22.x` to `nodejs26.x`, the newest runtime Lambda 
 
 ## 2.89.0
 
-Targets 2.89.0.
-
-### `staging-access-gate`: sign session cookies with SHA256 and verify both algorithms
-
-**No plan change** to any input, output or resource argument for existing callers (PLAT-556). The
-login and authorizer Lambda packages change, so both functions update their code in place; the
-CloudFront public key, key group and viewer-request function do not change. The login Lambda now
-signs the policy with RSA-SHA256 and sets a fourth cookie, `CloudFront-Hash-Algorithm=SHA256`, with
-the same domain or host scope, path, Secure, HttpOnly, SameSite and lifetime as the other three, and
-logout and the parent-domain eviction expire it with them. The HTTP API authorizer reads
-`CloudFront-Hash-Algorithm`: absent means RSA-SHA1, as it does to CloudFront, `SHA256` means
-RSA-SHA256, and any other value is refused. Cookies minted with SHA1, such as the webbpulse-python
-e2e fixture's today, keep working, so consumers bump and apply first, and webbpulse-python then
-moves its fixture to SHA256.
+`staging-access-gate`: the login Lambda signs session cookies with RSA-SHA256 and sets
+`CloudFront-Hash-Algorithm=SHA256`, and the HTTP API authorizer verifies both SHA1 and SHA256
+(PLAT-556). No plan change to any input, output or resource argument; both Lambdas update their code
+in place.
 
 ## 2.88.0
 

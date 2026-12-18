@@ -13,6 +13,7 @@ function appHandler(event) {
     return request;
   }
 
+%{ if prerendered_paths == null ~}
   // Paths ending with / get index.html appended.
   if (uri.endsWith('/')) {
     request.uri = uri + 'index.html';
@@ -28,3 +29,15 @@ function appHandler(event) {
 
   return request;
 }
+%{ else ~}
+  var prerendered = ${jsonencode({ for path in prerendered_paths : path => true })};
+  var route = uri.endsWith('/') ? uri.slice(0, -1) : uri;
+  var lastSegment = route.slice(route.lastIndexOf('/') + 1);
+  if (!uri.endsWith('/') && lastSegment.indexOf('.') !== -1) {
+    return request;
+  }
+
+  request.uri = prerendered[route] === true ? route + '/index.html' : '/index.html';
+  return request;
+}
+%{ endif ~}

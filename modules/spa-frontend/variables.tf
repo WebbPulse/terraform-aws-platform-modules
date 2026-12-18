@@ -327,6 +327,51 @@ variable "access_gate" {
   }
 }
 
+variable "api_origin" {
+  description = "Serve an API same-origin under this distribution, so a browser calls <site>/api/* with no CORS preflight and over HTTP/2 or HTTP/3. Null, the default, plans no change. When set, the distribution gains a custom origin for domain_name (an API host such as api.example.com, reached over HTTPS only with TLSv1.2) and an ordered behavior for path_pattern, ahead of every other, that allows every method, caches nothing (the managed CachingDisabled policy) and forwards every viewer header but Host, every cookie and the query string (the managed AllViewerExceptHostHeader policy), so the API sees the same request it would get at its own host. CloudFront custom error responses are distribution-wide and would rewrite the API's own 403 and 404, so with api_origin set the module renders none: spa_fallback_error_codes is ignored, not_found_page_path is refused, and SPA routes must be resolved by the viewer-request function instead, which is what viewer_request_function.prerendered_paths does (it is required when viewer_request_function is set; a viewer_request_function_arn or an access gate handler must do the same). CloudFront is granted s3:ListBucket so a missing asset is a plain 404. With access_gate set the API behavior carries neither trusted_key_groups nor the gate function, because the API's own gate authorizer admits the forwarded cookie exactly as on a direct call, and the default behavior drops trusted_key_groups and the gate's 403 sign-in page: the gate function still redirects a viewer without a live session to login, and CloudFront no longer answers 403 for a missing cookie, which the distribution-wide 403 page would otherwise also apply to the API's own 403s. sign_spa_shell and the access_gate api_* proxy members are refused alongside api_origin. read_timeout is the origin response timeout in seconds, 30 by default, which already covers an API Gateway integration's 29 second limit; values above 60 need an AWS quota increase and are refused. Header values that must stay secret, such as an origin verification header, go in api_origin_custom_headers."
+  type = object({
+    domain_name  = string
+    path_pattern = optional(string, "/api/*")
+    origin_id    = optional(string, "api")
+    read_timeout = optional(number, 30)
+  })
+  default  = null
+  nullable = true
+
+  validation {
+    condition     = var.api_origin == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.api_origin.domain_name))
+    error_message = "api_origin.domain_name must be a bare host name such as api.example.com, with no scheme, port or path."
+  }
+
+  validation {
+    condition     = var.api_origin == null || can(regex("^/[^*]+\\*$", var.api_origin.path_pattern))
+    error_message = "api_origin.path_pattern must be a CloudFront path pattern with one trailing wildcard, such as /api/*."
+  }
+
+  validation {
+    condition     = var.api_origin == null || (var.api_origin.read_timeout >= 1 && var.api_origin.read_timeout <= 60 && floor(var.api_origin.read_timeout) == var.api_origin.read_timeout)
+    error_message = "api_origin.read_timeout must be a whole number of seconds from 1 to 60."
+  }
+
+  validation {
+    condition     = var.api_origin == null || var.api_origin.origin_id != var.origin_id
+    error_message = "api_origin.origin_id and origin_id must be different strings; they are two origins on one distribution."
+  }
+}
+
+variable "api_origin_custom_headers" {
+  description = "Headers CloudFront adds to every request it sends to api_origin, as name => value, such as an origin verification secret the API checks before it trusts a forwarded client address. Sensitive, so values stay out of plan output; they are still stored in state, as every CloudFront origin header is. Empty, the default, adds none. Ignored without api_origin."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  sensitive   = true
+
+  validation {
+    condition     = alltrue([for name in keys(var.api_origin_custom_headers) : can(regex("^[A-Za-z0-9-]+$", name))])
+    error_message = "api_origin_custom_headers names must be header field names: letters, digits and hyphens."
+  }
+}
+
 variable "public_paths" {
   description = "CloudFront path patterns served from the S3 origin without the access gate, for documents that have to answer anonymously such as /.well-known/terraform.json. With access_gate set, each becomes an ordered behavior ahead of every other, with the default behavior's cache settings but no trusted_key_groups and no viewer-request function. Without a gate the default behavior already serves them anonymously, so nothing is rendered. Only public content belongs here: every object matching a pattern is readable by anyone."
   type        = list(string)
@@ -420,14 +465,15 @@ variable "distribution_tags" {
 }
 
 variable "viewer_request_function" {
-  description = "Build the viewer-request CloudFront Function in this module instead of taking one by ARN. canonical_host picks which hostname wins: apex redirects www.<domain> to <domain>, www redirects <domain> to www.<domain>, and none writes no redirect at all and leaves only the SPA URI rewrite. domain is the registrable domain without a www prefix. Null keeps today's behaviour, where the function is the caller's and arrives through viewer_request_function_arn. Setting both is refused. name defaults to <name>-uri-rewrite, which is what a product whose module name is <prefix>-frontend already calls its function; name is immutable on a CloudFront Function, so an adopter with a different existing name sets it here or gets a replacement."
+  description = "Build the viewer-request CloudFront Function in this module instead of taking one by ARN. canonical_host picks which hostname wins: apex redirects www.<domain> to <domain>, www redirects <domain> to www.<domain>, and none writes no redirect at all and leaves only the SPA URI rewrite. domain is the registrable domain without a www prefix. Null keeps today's behaviour, where the function is the caller's and arrives through viewer_request_function_arn. Setting both is refused. name defaults to <name>-uri-rewrite, which is what a product whose module name is <prefix>-frontend already calls its function; name is immutable on a CloudFront Function, so an adopter with a different existing name sets it here or gets a replacement. prerendered_paths, null by default, leaves the URI rewrite as it is: an extensionless path P becomes P/index.html and a missing object falls back to the shell through spa_fallback_error_codes. Set it, to the list of routes that have their own prerendered P/index.html such as [\"/pricing\"], and the function resolves SPA routes itself: a listed route becomes P/index.html and every other extensionless path becomes /index.html, so the distribution needs no error-code fallback. api_origin requires it whenever this function is built."
   type = object({
-    domain         = string
-    canonical_host = optional(string, "apex")
-    name           = optional(string)
-    comment        = optional(string)
-    publish        = optional(bool, true)
-    runtime        = optional(string, "cloudfront-js-2.0")
+    domain            = string
+    canonical_host    = optional(string, "apex")
+    name              = optional(string)
+    comment           = optional(string)
+    publish           = optional(bool, true)
+    runtime           = optional(string, "cloudfront-js-2.0")
+    prerendered_paths = optional(list(string))
   })
   default  = null
   nullable = true
@@ -445,6 +491,13 @@ variable "viewer_request_function" {
   validation {
     condition     = var.viewer_request_function == null || !startswith(var.viewer_request_function.domain, "www.")
     error_message = "viewer_request_function.domain is the registrable domain without a www prefix; canonical_host decides which side of it is canonical."
+  }
+
+  validation {
+    condition = var.viewer_request_function == null ? true : var.viewer_request_function.prerendered_paths == null ? true : alltrue([
+      for path in var.viewer_request_function.prerendered_paths : can(regex("^/[A-Za-z0-9._~/-]*[A-Za-z0-9_~-]$", path)) && !strcontains(path, "//")
+    ])
+    error_message = "viewer_request_function.prerendered_paths entries must be routes such as /pricing: a leading /, no trailing /, no //, no quote, query or fragment, and not / itself, which always serves the shell."
   }
 }
 

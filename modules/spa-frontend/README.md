@@ -65,6 +65,8 @@ module "frontend" {
 | `viewer_request_function` | Build the viewer-request function here from a `canonical_host`; see Gotchas | `null` |
 | `access_gate` | staging-access-gate outputs; wires the gate into this distribution | `null` |
 | `access_gate_origin_verify_header_value` | Deprecated and ignored since 2.83.0; a non-null value plans with a check warning | `null` |
+| `api_origin` | Serve an API same-origin under a path such as `/api/*`; see [Same-origin API](#same-origin-api) | `null` |
+| `api_origin_custom_headers` | Sensitive headers CloudFront adds to every request to `api_origin`, such as an origin verification secret | `{}` |
 | `public_paths` | Path patterns served anonymously past the access gate; see Gotchas | `[]` |
 | `create_dns_records` | Create alias records for `dns_records` in `zone_id` | `false` |
 | `zone_id` | Route 53 hosted zone receiving the alias records | `null` |
@@ -227,6 +229,55 @@ the Stripe billing portal and OAuth sign-in are full-page navigations and need n
 To move CarModPicker or Standupless onto the module policy, drop `response_headers_policy_id`. The
 managed policy they use sends `X-Frame-Options: SAMEORIGIN` and `X-XSS-Protection` and no CSP; the
 module's sends `DENY`, no `X-XSS-Protection` and the CSP.
+
+## Same-origin API
+
+`api_origin` puts an API behind the site's own host, so the browser calls `https://<site>/api/...`
+with no CORS preflight and over the distribution's HTTP/2 or HTTP/3 connection. Null, the default,
+plans no change.
+
+```hcl
+module "frontend" {
+  viewer_request_function = {
+    domain            = "example.com"
+    prerendered_paths = ["/pricing", "/terms"]
+  }
+
+  api_origin = {
+    domain_name = "api.example.com"
+  }
+}
+```
+
+- The module adds a custom origin for `domain_name`, HTTPS only with TLSv1.2, and an ordered behavior
+  for `path_pattern` (default `/api/*`) ahead of every other. It allows every method, caches nothing
+  (managed `CachingDisabled`), and forwards every viewer header except `Host`, every cookie and the
+  query string (managed `AllViewerExceptHostHeader`). The API gets the request it would get at its
+  own host. The behavior has no viewer-request function and no response headers policy, so the API's
+  own headers reach the browser unchanged.
+- **CloudFront custom error responses apply to the whole distribution**, so they would turn the
+  API's own 403 and 404 into the SPA shell. With `api_origin` set the module renders none:
+  `spa_fallback_error_codes` is ignored and `not_found_page_path` is refused. SPA routes are resolved
+  by the viewer-request function instead. With `viewer_request_function.prerendered_paths` set, a
+  listed route is rewritten to `<route>/index.html` and every other extensionless path to
+  `/index.html`. Paths with an extension and `/.well-known/` pass through. CloudFront gets
+  `s3:ListBucket`, so a missing asset is a plain 404. `prerendered_paths` is required when the module
+  builds the function. A `viewer_request_function_arn`, or a gate `viewer_request_handler_js`, must
+  rewrite routes to the shell itself.
+- With `access_gate`, the API behavior carries neither `trusted_key_groups` nor the gate function.
+  Attach the gate's authorizer to the API (`http_api_attached`): it checks the forwarded session
+  cookie as it does on a direct call. The default behavior drops `trusted_key_groups`, and the
+  module renders no 403 sign-in page. The gate function still redirects a viewer without a live
+  session to login. Static assets are served without a signed cookie, as they are in production.
+  `sign_spa_shell` and the `access_gate` `api_*` proxy members are refused alongside `api_origin`.
+- `read_timeout` defaults to 30 seconds, which covers API Gateway's 29 second integration limit.
+  Values above 60 need an AWS quota increase and are refused.
+- The API sees CloudFront's address as the connection's source IP. Rate limits and audit logs keyed
+  on the source IP must read the viewer address CloudFront forwards in `X-Forwarded-For`, and only
+  trust it when an origin verification header from `api_origin_custom_headers` matches.
+- Cookies the API sets are scoped to the host that served the response. A host-only cookie set
+  through `/api/*` lands on the site's host, not the API host, so clients that also call the API host
+  directly do not share it.
 
 ## Gotchas
 
