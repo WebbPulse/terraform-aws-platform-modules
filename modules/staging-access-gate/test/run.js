@@ -87,11 +87,13 @@ function ev(uri, opts={}) {
   assert(stateCookie.includes('Path=/_auth/'));
   r = await login.handler(mk('/_auth/login', {}, [], {'x-forwarded-host':'evil.com'}));
   assert.strictEqual(new URL(r.headers.location).searchParams.get('redirect_uri'), 'https://www.staging.example.com/_auth/callback');
-  for (const bad of ['//evil.com', 'https://evil.com', '/\\evil.com', '/_auth/login', 'javascript:alert(1)', '/%5Cevil.com\\x', 'evil.com/x', '/_auth/session-required']) {
+  for (const bad of ['//evil.com', 'https://evil.com', '/\\evil.com', '/_auth/login', 'javascript:alert(1)', '/%5Cevil.com\\x', 'evil.com/x', '/_auth/session-required', '/\t/evil.com', '/\n/evil.com', '/\r/evil.com', '/\u0000/evil.com', '/\u007f/evil.com', 'https://www.staging.example.com/\t/x']) {
     r = await login.handler(mk('/_auth/login', {next: bad}));
     const sc = r.cookies[0].split(';')[0].split('=')[1];
     assert.strictEqual(Buffer.from(sc.split('.')[1], 'base64url').toString(), '/', 'bad next '+bad);
   }
+  r = await login.handler(mk('/_auth/login', {next: '/issues?x=1'}));
+  assert.strictEqual(Buffer.from(r.cookies[0].split(';')[0].split('=')[1].split('.')[1], 'base64url').toString(), '/issues?x=1', 'a plain same-origin next is kept');
   r = await login.handler(mk('/_auth/callback', {code:'c', state:'wrong'}, [stateCookie.split(';')[0]]));
   assert.strictEqual(r.statusCode, 400);
   const withoutVerifier = stateCookie.split(';')[0].split('.').slice(0, 2).join('.');
