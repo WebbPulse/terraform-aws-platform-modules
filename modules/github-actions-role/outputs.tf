@@ -27,3 +27,8 @@ output "lambda_artifact_bucket_name" {
   description = "Name of the account's Lambda artifact bucket, webbpulse-lambda-artifacts-<account>-<region>, as lambda_artifact_upload resolved it. Pass it wherever the product names the bucket, such as lambda-api's artifact bucket, instead of rebuilding the convention. Null when lambda_artifact_upload is null."
   value       = local.lambda_artifact_bucket_name
 }
+
+output "subjects" {
+  description = "Every OIDC subject claim the trust policy admits: subjects followed by the subjects repository rendered, duplicates dropped."
+  value       = local.all_subjects
+}
