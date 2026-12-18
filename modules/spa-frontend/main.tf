@@ -99,7 +99,7 @@ resource "aws_cloudfront_distribution" "this" {
     default_ttl = local.use_policies ? null : var.forwarded_values.default_ttl
     max_ttl     = local.use_policies ? null : var.forwarded_values.max_ttl
 
-    trusted_key_groups = local.default_behavior_trusted_key_groups
+    trusted_key_groups = local.gate_enabled ? [var.access_gate.key_group_id] : null
 
     dynamic "function_association" {
       for_each = local.viewer_request_function_arn == null ? [] : [local.viewer_request_function_arn]
@@ -263,7 +263,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   dynamic "custom_error_response" {
-    for_each = local.gate_session_required_page_enabled ? [local.gate_session_required_path] : []
+    for_each = local.gate_enabled ? [local.gate_session_required_path] : []
 
     content {
       error_code            = 403
@@ -297,11 +297,6 @@ resource "aws_cloudfront_distribution" "this" {
     precondition {
       condition     = !local.api_origin_enabled || !local.gate_api_proxy_enabled
       error_message = "api_origin and the access_gate api_* proxy members both proxy an API; set api_origin alone."
-    }
-
-    precondition {
-      condition     = !local.api_origin_enabled || !local.gate_enabled || !try(var.access_gate.sign_spa_shell, false)
-      error_message = "api_origin cannot be combined with access_gate.sign_spa_shell: with api_origin there is no 403 sign-in page, so a signed shell would answer a viewer without a session with CloudFront's bare 403."
     }
 
     precondition {

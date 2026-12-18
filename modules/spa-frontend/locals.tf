@@ -13,8 +13,6 @@ locals {
   managed_cache_policy_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
   managed_origin_request_policy_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
 
-  default_behavior_trusted_key_groups = local.gate_enabled && !local.api_origin_enabled ? [var.access_gate.key_group_id] : null
-
   index_cache_mode   = coalesce(var.index_cache_mode, var.cache_mode)
   index_use_policies = local.index_cache_mode == "policies"
 
@@ -118,8 +116,6 @@ locals {
     for c in var.spa_fallback_error_codes : c
     if !(local.gate_enabled && c == 403) && !(local.not_found_page_enabled && c == 404)
   ]
-
-  gate_session_required_page_enabled = local.gate_enabled && !local.api_origin_enabled
 
   cloudfront_list_enabled = var.missing_objects_return_404 || local.gate_enabled || local.not_found_page_enabled || local.api_origin_enabled
 

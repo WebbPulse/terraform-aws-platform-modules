@@ -138,7 +138,7 @@ run "custom_headers_are_sent_to_the_api_origin" {
   }
 }
 
-run "behind_a_gate_the_api_authorizer_alone_admits_the_request" {
+run "behind_a_gate_the_api_skips_the_signed_cookie_check_and_the_shell_keeps_it" {
   command = plan
 
   variables {
@@ -156,22 +156,17 @@ run "behind_a_gate_the_api_authorizer_alone_admits_the_request" {
 
   assert {
     condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].path_pattern == "/api/*" && length(aws_cloudfront_distribution.this.ordered_cache_behavior[0].function_association) == 0 && try(length(aws_cloudfront_distribution.this.ordered_cache_behavior[0].trusted_key_groups), 0) == 0
-    error_message = "Behind a gate the API behavior must still carry no function and no trusted key group: the API's gate authorizer checks the forwarded cookie as it does on a direct call."
-  }
-
-  assert {
-    condition     = local.default_behavior_trusted_key_groups == null
-    error_message = "Behind a gate with api_origin the default behavior must drop trusted_key_groups, so CloudFront never answers a missing cookie with a 403 that needs the distribution-wide sign-in page."
+    error_message = "Behind a gate the API behavior must carry no function and no trusted key group: the API's gate authorizer checks the forwarded cookie as it does on a direct call."
   }
 
   assert {
     condition     = one(aws_cloudfront_distribution.this.default_cache_behavior[0].function_association).function_arn == "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
-    error_message = "Behind a gate the default behavior must keep the gate function, which redirects a viewer without a live session to login."
+    error_message = "Behind a gate the default behavior must keep the gate function."
   }
 
   assert {
-    condition     = length(aws_cloudfront_distribution.this.custom_error_response) == 0
-    error_message = "Behind a gate with api_origin the 403 sign-in page must not be rendered, since it would also replace the API's own 403 responses."
+    condition     = [for r in aws_cloudfront_distribution.this.custom_error_response : r.error_code] == [403]
+    error_message = "Behind a gate the only error response must be the 403 sign-in page CloudFront's signed cookie check needs; there is no SPA fallback."
   }
 }
 
@@ -202,26 +197,6 @@ run "no_viewer_request_function_is_refused" {
 
   variables {
     viewer_request_function = null
-  }
-
-  expect_failures = [aws_cloudfront_distribution.this]
-}
-
-run "a_signed_spa_shell_is_refused" {
-  command = plan
-
-  variables {
-    viewer_request_function = null
-    access_gate = {
-      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
-      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
-      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
-      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
-      auth_path_pattern                                      = "/_auth/*"
-      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
-      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
-      sign_spa_shell                                         = true
-    }
   }
 
   expect_failures = [aws_cloudfront_distribution.this]

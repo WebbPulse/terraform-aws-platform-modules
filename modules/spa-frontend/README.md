@@ -266,10 +266,11 @@ module "frontend" {
   rewrite routes to the shell itself.
 - With `access_gate`, the API behavior carries neither `trusted_key_groups` nor the gate function.
   Attach the gate's authorizer to the API (`http_api_attached`): it checks the forwarded session
-  cookie as it does on a direct call. The default behavior drops `trusted_key_groups`, and the
-  module renders no 403 sign-in page. The gate function still redirects a viewer without a live
-  session to login. Static assets are served without a signed cookie, as they are in production.
-  `sign_spa_shell` and the `access_gate` `api_*` proxy members are refused alongside `api_origin`.
+  cookie as it does on a direct call. The default behavior keeps `trusted_key_groups`, because the
+  gate function only checks that a session cookie is present and unexpired, and only CloudFront
+  verifies its signature. So the gate's 403 sign-in page stays as well. On a gated distribution the
+  API's own 403 responses keep their status but carry that page as the body. The `access_gate`
+  `api_*` proxy members are refused alongside `api_origin`.
 - `read_timeout` defaults to 30 seconds, which covers API Gateway's 29 second integration limit.
   Values above 60 need an AWS quota increase and are refused.
 - The API sees CloudFront's address as the connection's source IP. Rate limits and audit logs keyed

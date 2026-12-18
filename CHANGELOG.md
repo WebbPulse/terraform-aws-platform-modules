@@ -21,16 +21,16 @@ CORS preflight and over HTTP/2 or HTTP/3 (STUP-1122). The new `api_origin_custom
 sensitive and adds headers such as an origin verification secret.
 
 CloudFront error responses apply to the whole distribution and would turn the API's 403 and 404
-into the SPA shell. With `api_origin` set, the module therefore renders none and grants
-`s3:ListBucket`. It refuses `not_found_page_path` and `access_gate.sign_spa_shell` alongside it.
-SPA routing moves into the viewer-request function: the new
-`viewer_request_function.prerendered_paths` sends each listed route to `<route>/index.html` and
-every other extensionless path to `/index.html`. Leaving it null renders the function byte for byte
-as before.
+into the SPA shell. With `api_origin` set, the module therefore renders no SPA fallback, grants
+`s3:ListBucket` and refuses `not_found_page_path`. SPA routing moves into the viewer-request
+function: the new `viewer_request_function.prerendered_paths` sends each listed route to
+`<route>/index.html` and every other extensionless path to `/index.html`. Leaving it null renders
+the function byte for byte as before.
 
-Behind an `access_gate`, the API behavior and the default behavior carry no `trusted_key_groups`,
-and the 403 sign-in page is dropped. The gate function's redirect and the API's gate authorizer
-enforce the session instead.
+Behind an `access_gate`, the API behavior carries no `trusted_key_groups` and no function, and the
+API's gate authorizer checks the forwarded cookie. The default behavior keeps its signed cookie
+check and the 403 sign-in page, because the gate function does not verify signatures. On a gated
+distribution, API 403 responses keep their status but carry the sign-in page as the body.
 
 ## 2.91.0
 
