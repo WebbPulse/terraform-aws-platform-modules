@@ -7,6 +7,20 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.95.1
+
+Targets 2.95.1.
+
+### `spa-frontend`: clear the default behavior's key group on an existing gated distribution
+
+Fixes 2.95.0 (PLAT-815). With `api_origin` and `access_gate` both set, the default behavior set
+`trusted_key_groups` to `null`, which the AWS provider reads as "leave it": a distribution created
+before 2.95.0 kept its key group on the in-place update, so CloudFront still answered a viewer
+without a session with a bare 403 instead of the gate's login redirect, now that the 403 sign-in page
+is gone. The default behavior now sets an empty list in that shape, which removes the key group.
+**No plan change** for any other consumer: an ungated distribution still sets `null` and a gate
+without `api_origin` keeps its key group.
+
 ## 2.95.0
 
 Targets 2.95.0.
@@ -53,28 +67,8 @@ invalidated.
 
 ## 2.93.0
 
-Targets 2.93.0.
-
-### `spa-frontend`: serve an API same-origin through the distribution
-
-**No plan change** for existing callers (PLAT-767). A new `api_origin` input, default `null`, adds
-a custom origin for an API host and a first ordered behavior for `path_pattern` (default `/api/*`).
-The behavior allows all methods, uses the managed CachingDisabled and AllViewerExceptHostHeader
-policies, and compresses responses. A browser then reaches the API on the site's own host, with no
-CORS preflight and over HTTP/2 or HTTP/3 (STUP-1122). The new `api_origin_custom_headers` input is
-sensitive and adds headers such as an origin verification secret.
-
-CloudFront error responses apply to the whole distribution and would turn the API's 403 and 404
-into the SPA shell. With `api_origin` set, the module therefore renders no SPA fallback, grants
-`s3:ListBucket` and refuses `not_found_page_path`. SPA routing moves into the viewer-request
-function: the new `viewer_request_function.prerendered_paths` sends each listed route to
-`<route>/index.html` and every other extensionless path to `/index.html`. Leaving it null renders
-the function byte for byte as before.
-
-Behind an `access_gate`, the API behavior carries no `trusted_key_groups` and no function, and the
-API's gate authorizer checks the forwarded cookie. The default behavior keeps its signed cookie
-check and the 403 sign-in page, because the gate function does not verify signatures. On a gated
-distribution, API 403 responses keep their status but carry the sign-in page as the body.
+`spa-frontend`: a new `api_origin` input serves an API same-origin under `/api/*`, with SPA routing
+moved into the viewer-request function (PLAT-767). No plan change for existing callers.
 
 ## 2.92.0
 
