@@ -40,7 +40,10 @@ module.exports = async () => {
   block(tf, 'ephemeral', 'random_password', 'origin_verify');
 
   const ssmParams = [...tf.matchAll(/resource\s+"aws_ssm_parameter"\s+"([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(ssmParams, ['origin_verify'], 'the only SSM parameter Terraform manages is the write-only origin_verify; the keygen Lambda owns the signing key and the client secret is gone');
+  assert.deepStrictEqual([...ssmParams].sort(), ['origin_verify', 'signing_key_pair_id'], 'Terraform manages only the write-only origin_verify and the public signing_key_pair_id; the keygen Lambda owns the signing key and the client secret is gone');
+  const kpid = block(tf, 'resource', 'aws_ssm_parameter', 'signing_key_pair_id');
+  assert(/type\s*=\s*"String"/.test(kpid), 'signing_key_pair_id is a plain String: a key pair id is public');
+  assert(/value\s*=\s*aws_cloudfront_public_key\.signing\.id\b/.test(kpid), 'signing_key_pair_id holds only the public key id');
   const ov = block(tf, 'resource', 'aws_ssm_parameter', 'origin_verify');
   assert(/value_wo\s*=\s*ephemeral\.random_password\.origin_verify\.result/.test(ov), 'origin_verify is written from the ephemeral value');
   assert(/value_wo_version\s*=\s*var\.origin_verify_version/.test(ov), 'origin_verify rotates on origin_verify_version');
