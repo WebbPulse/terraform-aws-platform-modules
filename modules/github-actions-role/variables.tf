@@ -49,12 +49,13 @@ variable "tags" {
 }
 
 variable "subjects" {
-  description = "GitHub OIDC subject claims allowed to assume the role, matched with StringLike. Each is a full repo:ORG/REPO:<claim> string: repo:WebbPulse/CarModPicker:environment:production admits only jobs bound to that environment, repo:WebbPulse/CarModPicker:ref:refs/heads/main only pushes to main, repo:WebbPulse/CarModPicker:pull_request only pull request runs. GitHub also issues the rename-proof form repo:ORG@ORG_ID/REPO@REPO_ID:<claim>. The wildcards * and ? are rejected unless allow_wildcard_subjects is true, because repo:ORG/REPO:* admits every workflow on every branch, including a pull request branch anyone with write access can push."
+  description = "GitHub OIDC subject claims allowed to assume the role, matched with StringLike, in addition to any repository renders. Each is a full repo:ORG/REPO:<claim> string: repo:WebbPulse/CarModPicker:environment:production admits only jobs bound to that environment, repo:WebbPulse/CarModPicker:ref:refs/heads/main only pushes to main, repo:WebbPulse/CarModPicker:pull_request only pull request runs. GitHub also issues the rename-proof form repo:ORG@ORG_ID/REPO@REPO_ID:<claim>, which repository renders for you. The wildcards * and ? are rejected unless allow_wildcard_subjects is true, because repo:ORG/REPO:* admits every workflow on every branch, including a pull request branch anyone with write access can push. Together with repository it must yield at least one subject."
   type        = list(string)
+  default     = []
 
   validation {
-    condition     = length(var.subjects) > 0
-    error_message = "subjects must list at least one subject claim; an empty list is a role nobody can assume."
+    condition     = length(var.subjects) > 0 || var.repository != null
+    error_message = "Set subjects, repository, or both; with neither the role trusts no subject and nobody can assume it."
   }
 
   validation {
@@ -70,6 +71,60 @@ variable "subjects" {
   validation {
     condition     = length(distinct(var.subjects)) == length(var.subjects)
     error_message = "subjects contains a duplicate entry."
+  }
+}
+
+variable "repository" {
+  description = <<-EOT
+    The GitHub repository whose workflows may assume the role, rendered into rename-proof OIDC
+    subjects of the form repo:OWNER@OWNER_ID/NAME@ID:<claim>. That form is what a repository with
+    immutable subject claims issues, and it stays pinned to the numeric ids, so a freed and
+    re-registered owner or repository name cannot pass it. The plain repo:OWNER/NAME form is
+    never rendered; list it in subjects only for a repository that still issues it.
+      owner         organization or user login, for example WebbPulse
+      owner_id      numeric id of that owner
+      name          repository name
+      id            numeric id of the repository
+      environments  GitHub Environment names, each rendered as :environment:<name>
+      branches      branch names, each rendered as :ref:refs/heads/<branch>
+      pull_request  true renders :pull_request, admitting pull request runs
+    At least one environment, branch or pull_request is required. The rendered subjects are
+    merged with subjects, duplicates dropped. null renders nothing.
+  EOT
+  type = object({
+    owner        = string
+    owner_id     = number
+    name         = string
+    id           = number
+    environments = optional(list(string), [])
+    branches     = optional(list(string), [])
+    pull_request = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = var.repository == null || can(regex("^[A-Za-z0-9][A-Za-z0-9-]*$", var.repository.owner))
+    error_message = "repository.owner must be a GitHub login: letters, digits and hyphens, for example WebbPulse."
+  }
+
+  validation {
+    condition     = var.repository == null || can(regex("^[A-Za-z0-9._-]+$", var.repository.name))
+    error_message = "repository.name must be a GitHub repository name: letters, digits, dots, hyphens and underscores."
+  }
+
+  validation {
+    condition     = var.repository == null || (try(var.repository.owner_id > 0 && floor(var.repository.owner_id) == var.repository.owner_id && var.repository.id > 0 && floor(var.repository.id) == var.repository.id, false))
+    error_message = "repository.owner_id and repository.id must be the positive whole-number ids GitHub assigns, as the API returns them in owner.id and id."
+  }
+
+  validation {
+    condition     = var.repository == null || length(var.repository.environments) + length(var.repository.branches) > 0 || var.repository.pull_request
+    error_message = "repository must name at least one environment or branch, or set pull_request; a repository with no claim renders no subject."
+  }
+
+  validation {
+    condition     = var.repository == null || alltrue([for v in concat(var.repository.environments, var.repository.branches) : length(v) > 0 && !strcontains(v, "*") && !strcontains(v, "?") && !strcontains(v, ":")])
+    error_message = "repository.environments and repository.branches must be non-empty names without *, ? or :, so every rendered subject is an exact claim."
   }
 }
 
