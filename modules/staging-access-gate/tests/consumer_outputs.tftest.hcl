@@ -80,6 +80,13 @@ run "ci_reader_statements_grant_only_the_two_gate_parameters_the_ssm_key_and_the
   command = apply
 
   override_resource {
+    target = aws_ssm_parameter.signing_key_pair_id
+    values = {
+      arn = "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-key-pair-id"
+    }
+  }
+
+  override_resource {
     target = aws_lambda_function.authorizer
     values = {
       arn = "arn:aws:lambda:us-west-2:123456789012:function:example-staging-access-gate-authorizer"
@@ -97,8 +104,8 @@ run "ci_reader_statements_grant_only_the_two_gate_parameters_the_ssm_key_and_the
   }
 
   assert {
-    condition     = toset(output.ci_reader_policy_statements[0].resources) == toset([aws_ssm_parameter.origin_verify.arn, "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key"]) && length(output.ci_reader_policy_statements[0].resources) == 2
-    error_message = "ssm:GetParameter must name the origin verification and signing key parameters and nothing else."
+    condition     = toset(output.ci_reader_policy_statements[0].resources) == toset([aws_ssm_parameter.origin_verify.arn, "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key", "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-key-pair-id"]) && length(output.ci_reader_policy_statements[0].resources) == 3
+    error_message = "ssm:GetParameter must name the origin verification, signing key and signing key pair id parameters and nothing else."
   }
 
   assert {
@@ -173,5 +180,24 @@ run "spa_frontend_access_gate_carries_every_gate_field_spa_frontend_reads" {
   assert {
     condition     = !issensitive(output.spa_frontend_access_gate)
     error_message = "The object must not be sensitive: spa-frontend documents that a sensitive access_gate redacts every member and plans a spurious distribution update."
+  }
+}
+
+run "the_key_pair_id_is_published_beside_the_signing_key_and_follows_the_public_key" {
+  command = apply
+
+  assert {
+    condition     = aws_ssm_parameter.signing_key_pair_id.name == "/example-staging/access-gate/signing-key-pair-id" && output.signing_key_pair_id_ssm_parameter_name == aws_ssm_parameter.signing_key_pair_id.name
+    error_message = "The key pair id parameter must sit beside signing-private-key under the gate's SSM prefix, named signing-key-pair-id, where the shared e2e workflow reads it."
+  }
+
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.signing_key_pair_id.value) == aws_cloudfront_public_key.signing.id && output.signing_key_pair_id == aws_cloudfront_public_key.signing.id
+    error_message = "The parameter must hold the CloudFront public key id, so a key rotation rewrites it in the same apply and e2e never pairs a new key with an old id."
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.signing_key_pair_id.type == "String"
+    error_message = "The key pair id is public, so it is a plain String parameter that needs no KMS grant to read."
   }
 }

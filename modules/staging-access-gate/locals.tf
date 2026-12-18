@@ -111,7 +111,7 @@ locals {
     {
       sid       = "ReadGateParameters"
       actions   = ["ssm:GetParameter"]
-      resources = [aws_ssm_parameter.origin_verify.arn, local.signing_key_parameter_arn]
+      resources = [aws_ssm_parameter.origin_verify.arn, local.signing_key_parameter_arn, aws_ssm_parameter.signing_key_pair_id.arn]
       condition = null
     },
     {
