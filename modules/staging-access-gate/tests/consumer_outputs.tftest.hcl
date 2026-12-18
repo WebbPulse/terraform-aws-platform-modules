@@ -173,7 +173,7 @@ run "spa_frontend_access_gate_carries_every_gate_field_spa_frontend_reads" {
   }
 
   assert {
-    condition     = length(setsubtract(keys(output.spa_frontend_access_gate), ["key_group_id", "viewer_request_function_arn", "login_origin_domain_name", "login_origin_access_control_id", "auth_path_pattern", "cache_policy_id_caching_disabled", "origin_request_policy_id_all_viewer_except_host_header", "session_required_path"])) == 0
+    condition     = length(setsubtract(keys(output.spa_frontend_access_gate), ["key_group_id", "viewer_request_function_arn", "login_origin_domain_name", "login_origin_access_control_id", "auth_path_pattern", "cache_policy_id_caching_disabled", "origin_request_policy_id_all_viewer_except_host_header", "session_required_path", "unsigned_document_routes"])) == 0
     error_message = "The object must hold only gate-derived fields. login_origin_id, sign_spa_shell and the API proxy members are distribution choices left to spa-frontend's defaults, and the origin verification secret stays out so the object is not sensitive."
   }
 
@@ -199,5 +199,32 @@ run "the_key_pair_id_is_published_beside_the_signing_key_and_follows_the_public_
   assert {
     condition     = aws_ssm_parameter.signing_key_pair_id.type == "String"
     error_message = "The key pair id is public, so it is a plain String parameter that needs no KMS grant to read."
+  }
+}
+
+run "unsigned_document_routes_is_off_by_default_and_leaves_the_function_unchanged" {
+  command = apply
+
+  assert {
+    condition     = output.spa_frontend_access_gate.unsigned_document_routes == false && !strcontains(aws_cloudfront_function.gate.code, "SIGNING_KEY_PAIR_ID") && !strcontains(aws_cloudfront_function.gate.code, "%%{")
+    error_message = "Without unsigned_document_routes the gate function must render as before, with no key pair id check and no leftover template directive."
+  }
+}
+
+run "unsigned_document_routes_checks_this_applys_key_pair_id" {
+  command = apply
+
+  variables {
+    unsigned_document_routes = true
+  }
+
+  assert {
+    condition     = output.spa_frontend_access_gate.unsigned_document_routes == true
+    error_message = "spa_frontend_access_gate must carry unsigned_document_routes, which spa-frontend requires alongside api_origin."
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.gate.code, "var SIGNING_KEY_PAIR_ID = '${aws_cloudfront_public_key.signing.id}';") && strcontains(aws_cloudfront_function.gate.code, "function isDocument(") && strcontains(aws_cloudfront_function.gate.code, "next = safeNext(next);")
+    error_message = "The function must compare the session's key pair id with the public key from the same apply, refuse non-document paths and sanitize the login return path."
   }
 }

@@ -139,5 +139,6 @@ locals {
     cache_policy_id_caching_disabled                       = local.cache_policy_caching_disabled
     origin_request_policy_id_all_viewer_except_host_header = local.origin_request_policy_all_viewer_except_host
     session_required_path                                  = local.session_required_path
+    unsigned_document_routes                               = var.unsigned_document_routes
   }
 }

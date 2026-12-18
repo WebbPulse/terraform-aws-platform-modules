@@ -6,6 +6,7 @@ modules/*/test/package*.json
 modules/*/node_modules/
 modules/*/package*.json
 modules/*/test/gate.rendered.js
+modules/*/test/gate.unsigned.rendered.js
 .claude/
 .terraform/
 __pycache__/

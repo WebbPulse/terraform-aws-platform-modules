@@ -138,7 +138,7 @@ run "custom_headers_are_sent_to_the_api_origin" {
   }
 }
 
-run "behind_a_gate_the_api_skips_the_signed_cookie_check_and_the_shell_keeps_it" {
+run "behind_a_gate_the_api_403_passes_through_and_only_the_bundle_stays_signed" {
   command = plan
 
   variables {
@@ -151,6 +151,8 @@ run "behind_a_gate_the_api_skips_the_signed_cookie_check_and_the_shell_keeps_it"
       auth_path_pattern                                      = "/_auth/*"
       cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
       origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/assets/*", "*.png"]
+      unsigned_document_routes                               = true
     }
   }
 
@@ -160,14 +162,192 @@ run "behind_a_gate_the_api_skips_the_signed_cookie_check_and_the_shell_keeps_it"
   }
 
   assert {
-    condition     = one(aws_cloudfront_distribution.this.default_cache_behavior[0].function_association).function_arn == "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
-    error_message = "Behind a gate the default behavior must keep the gate function."
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac" && contains(aws_cloudfront_distribution.this.ordered_cache_behavior[0].allowed_methods, "POST")
+    error_message = "The API behavior must forward every viewer header and cookie (AllViewerExceptHostHeader), so the gate authorizer still receives and signature-checks the CloudFront session cookie."
   }
 
   assert {
-    condition     = [for r in aws_cloudfront_distribution.this.custom_error_response : r.error_code] == [403]
-    error_message = "Behind a gate the only error response must be the 403 sign-in page CloudFront's signed cookie check needs; there is no SPA fallback."
+    condition     = one(aws_cloudfront_distribution.this.default_cache_behavior[0].function_association).function_arn == "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+    error_message = "Behind a gate with api_origin the default behavior must keep the gate function, which redirects a viewer without a session and refuses non-HTML paths; tests/gated_api_origin_unsigned_default.tftest.hcl covers its missing trusted_key_groups."
   }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.this.custom_error_response) == 0
+    error_message = "With api_origin there must be no custom error response at all, not even the gate's 403 sign-in page, so the API's own 403 reaches the viewer."
+  }
+
+  assert {
+    condition = [
+      for b in aws_cloudfront_distribution.this.ordered_cache_behavior : b.path_pattern
+      if contains(["/assets/*", "*.png"], b.path_pattern) && length(b.function_association) == 0 && one(b.trusted_key_groups) == "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+    ] == ["/assets/*", "*.png"]
+    error_message = "Each signed_path_patterns entry must be an ordered behavior that CloudFront signature-checks, with no function, in the order given."
+  }
+
+  assert {
+    condition     = [for b in aws_cloudfront_distribution.this.ordered_cache_behavior : b.path_pattern] == ["/api/*", "/_auth/*", "/index.html", "/assets/*", "*.png"]
+    error_message = "The signed patterns must come after the API, auth and shell behaviors, so a pattern such as *.png cannot capture a path those serve."
+  }
+
+  assert {
+    condition     = contains([for i in one(one(aws_cloudfront_response_headers_policy.security).custom_headers_config).items : "${i.header}=${i.value}"], "X-Robots-Tag=noindex, nofollow")
+    error_message = "The unsigned pages of a gated staging distribution must send X-Robots-Tag noindex, nofollow."
+  }
+}
+
+run "without_api_origin_a_gate_keeps_its_signed_default_and_sign_in_page" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    api_origin              = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+    }
+  }
+
+  assert {
+    condition     = one(aws_cloudfront_distribution.this.default_cache_behavior[0].trusted_key_groups) == "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d" && contains([for r in aws_cloudfront_distribution.this.custom_error_response : r.error_code], 403)
+    error_message = "A gate without api_origin must keep trusted_key_groups on the default behavior and the 403 sign-in page."
+  }
+
+  assert {
+    condition     = !contains([for i in one(one(aws_cloudfront_response_headers_policy.security).custom_headers_config).items : i.header], "X-Robots-Tag")
+    error_message = "X-Robots-Tag is added only for the unsigned api_origin shape, so existing gated consumers plan no change."
+  }
+}
+
+run "a_gate_with_api_origin_and_no_signed_patterns_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      unsigned_document_routes                               = true
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "a_gate_with_api_origin_without_unsigned_document_routes_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/assets/*", "*.png"]
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "unsigned_document_routes_without_api_origin_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    api_origin              = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/assets/*", "*.png"]
+      unsigned_document_routes                               = true
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "signing_the_shell_with_api_origin_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/assets/*", "*.png"]
+      unsigned_document_routes                               = true
+      sign_spa_shell                                         = true
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "a_gate_with_api_origin_and_a_caller_owned_headers_policy_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function    = null
+    response_headers_policy_id = "67f7725c-6f97-4210-82d7-5512b31e9d03"
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/assets/*", "*.png"]
+      unsigned_document_routes                               = true
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "a_whole_site_signed_pattern_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = null
+    access_gate = {
+      key_group_id                                           = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+      viewer_request_function_arn                            = "arn:aws:cloudfront::123456789012:function/example-staging-access-gate"
+      login_origin_domain_name                               = "abcdefghijklmnopqrstuvwxyz012345.lambda-url.us-west-2.on.aws"
+      login_origin_access_control_id                         = "E1EXAMPLEOAC1"
+      auth_path_pattern                                      = "/_auth/*"
+      cache_policy_id_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      signed_path_patterns                                   = ["/*"]
+      unsigned_document_routes                               = true
+    }
+  }
+
+  expect_failures = [var.access_gate]
 }
 
 run "a_not_found_page_is_refused" {

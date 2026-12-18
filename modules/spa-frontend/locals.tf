@@ -10,6 +10,8 @@ locals {
 
   api_origin_enabled = var.api_origin != null
 
+  gate_unsigned_documents = local.gate_enabled && local.api_origin_enabled
+
   managed_cache_policy_caching_disabled                       = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
   managed_origin_request_policy_all_viewer_except_host_header = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
 
@@ -94,6 +96,7 @@ locals {
       { header = "Cross-Origin-Opener-Policy", value = var.security_headers.cross_origin_opener_policy, send = var.security_headers.cross_origin_opener_policy != "off" },
       { header = "Cross-Origin-Resource-Policy", value = var.security_headers.cross_origin_resource_policy, send = var.security_headers.cross_origin_resource_policy != "off" },
       { header = "Cross-Origin-Embedder-Policy", value = var.security_headers.cross_origin_embedder_policy, send = var.security_headers.cross_origin_embedder_policy != "off" },
+      { header = "X-Robots-Tag", value = "noindex, nofollow", send = local.gate_unsigned_documents },
     ] : { header = item.header, value = item.value } if item.send
   ]
 

@@ -35,7 +35,8 @@ function loadKvsGate(store) {
   const rendered = template
     .replace('${app_handler}', KVS_HANDLER)
     .replace('${auth_prefix}', '/_auth/')
-    .replace('${api_prefix}', '/api/');
+    .replace('${api_prefix}', '/api/')
+    .replace(/%\{ if unsigned_document_routes ~\}\n[\s\S]*?%\{ endif ~\}\n/g, '');
   const dir = path.join(__dirname, '.build');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'gate_kvs.rendered.js');
