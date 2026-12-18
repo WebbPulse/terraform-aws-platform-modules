@@ -48,7 +48,7 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `auth_path_prefix` | URI prefix routed to the login Lambda | `"/_auth/"` |
 | `api_path_prefix` | URI prefix the viewer-request function treats as API traffic | `"/api/"` |
 | `viewer_request_handler_js` | JavaScript defining `function appHandler(event)`, run before the gate check | `""` |
-| `unsigned_document_routes` | Build the function for a `spa-frontend` distribution with `api_origin`, whose default behavior is unsigned: it checks the session's key pair id against this apply's key, answers 403 to non-HTML paths and sanitizes the login return path. Staging only | `false` |
+| `unsigned_document_routes` | Build the function for a `spa-frontend` distribution with `api_origin`, whose default behavior is unsigned: it checks the session's key pair id against this apply's key, answers 403 to non-HTML or percent-encoded paths, before and after its handler, and sanitizes the login return path. Staging only | `false` |
 | `viewer_request_handlers` | Extra viewer-request functions, one per key, each with its own `handler_js` and at most one KeyValueStore in `key_value_store_arns`, for gating several distributions | `{}` |
 | `cloudfront_distribution_arn` | Narrows the login function URL invoke permission to one distribution | `null` |
 | `http_api_id` | HTTP API to attach the origin-verify REQUEST authorizer to | `null` |

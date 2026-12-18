@@ -30,8 +30,8 @@ with `trusted_key_groups` and no function. The module-built response headers pol
 The gate needs the new `unsigned_document_routes = true` for it, which spa-frontend requires and
 reads from `spa_frontend_access_gate`. Its function then refuses a session whose
 `CloudFront-Key-Pair-Id` is not the public key from the same apply, so a rotated key sends the
-viewer to login; answers 403 to every non-API path that is not an extensionless route or an `.html`
-page, so an unverified cookie only ever reaches documents; and sends the login return path only when
+viewer to login; answers 403 to every path that contains a percent-encoding or is not an extensionless route or an
+`.html` page, checked again after the application handler rewrites it, so an unverified cookie only ever reaches documents; and sends the login return path only when
 it is a same-origin relative path, otherwise `/`. Left false, the default, the function renders byte
 for byte as before. Staging gates only; SEC signed off on the design.
 

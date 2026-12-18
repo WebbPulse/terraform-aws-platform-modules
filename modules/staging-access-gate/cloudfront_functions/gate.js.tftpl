@@ -124,6 +124,31 @@ function queryString(request) {
   return parts.length ? '?' + parts.join('&') : '';
 }
 
+%{ if unsigned_document_routes ~}
+/**
+ * Whether a URI may reach the unsigned default behavior: no percent-encoding,
+ * so an encoded separator or dot cannot disguise a bundle file, and a document.
+ */
+function servesDocument(uri) {
+  return uri.indexOf('%') === -1 && isDocument(uri);
+}
+
+/**
+ * The 403 answered for a path the unsigned default behavior does not serve.
+ */
+function forbidden() {
+  return secured({
+    statusCode: 403,
+    statusDescription: 'Forbidden',
+    headers: {
+      'content-type': { value: 'text/plain' },
+      'cache-control': { value: 'no-store' },
+    },
+    body: 'Forbidden',
+  });
+}
+
+%{ endif ~}
 /**
  * Viewer-request gate. Passes the auth prefix through, runs the app handler on
  * non-API requests, then answers 401 (API) or redirects to login without a session.
@@ -144,16 +169,8 @@ async function handler(event) {
 %{ if unsigned_document_routes ~}
   next = safeNext(next);
 
-  if (!isApi && !isDocument(uri)) {
-    return secured({
-      statusCode: 403,
-      statusDescription: 'Forbidden',
-      headers: {
-        'content-type': { value: 'text/plain' },
-        'cache-control': { value: 'no-store' },
-      },
-      body: 'Forbidden',
-    });
+  if (!servesDocument(uri)) {
+    return forbidden();
   }
 %{ endif ~}
 
@@ -166,6 +183,12 @@ async function handler(event) {
       request = result;
     }
   }
+%{ if unsigned_document_routes ~}
+
+  if (!servesDocument(request.uri)) {
+    return forbidden();
+  }
+%{ endif ~}
 
   if (sessionLooksLive(request)) {
     return request;

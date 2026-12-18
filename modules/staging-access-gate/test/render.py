@@ -10,6 +10,10 @@ app = '''function appHandler(event) {
   if (host === 'staging.example.com') {
     return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: 'https://www.staging.example.com' + request.uri } } };
   }
+  if (host === 'strip-slash.example.com' && request.uri.length > 1 && request.uri.endsWith('/')) {
+    request.uri = request.uri.slice(0, -1);
+    return request;
+  }
   if (request.uri !== '/' && request.uri.lastIndexOf('.') < request.uri.lastIndexOf('/')) { request.uri = request.uri + '/index.html'; }
   return request;
 }'''

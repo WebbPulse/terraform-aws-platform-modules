@@ -276,7 +276,7 @@ module "frontend" {
   no 403 page, drops `trusted_key_groups` from the default behavior and relies on the gate function,
   which must come from a gate built with `unsigned_document_routes = true`. That function redirects a
   viewer without a live session to login, refuses a session from another signing key, answers 403 to
-  any non-HTML path, and only returns to a same-origin relative path after login.
+  any non-HTML or percent-encoded path, before and after its handler rewrites it, and only returns to a same-origin relative path after login.
   `access_gate.signed_path_patterns` is required: list every non-HTML object the site serves, such
   as `["/assets/*", "*.png", "/site.webmanifest"]`. Each becomes an ordered behavior after every
   other, with `trusted_key_groups` and no function, so the bundle is still signature-checked. Anything

@@ -30,6 +30,27 @@ async function run(ev, cookies) {
     assert.strictEqual(r.statusCode, 403, uri + ' is refused without a session');
   }
 
+  for (const uri of ['/assets%2Fapp%2Ejs', '/a%2ejs', '/issues%2F12', '/api/x%2Ejs']) {
+    r = await gate.handler(ev(uri, { cookies }));
+    assert.strictEqual(r.statusCode, 403, uri + ' is refused: percent-encoding could disguise a bundle file');
+  }
+
+  r = await gate.handler(ev('/api/openapi.json', { cookies }));
+  assert.strictEqual(r.statusCode, 403, 'an API-prefixed file on the unsigned behavior is refused too');
+
+  const stripSlash = (uri) => {
+    const e = ev(uri, { cookies });
+    e.request.headers.host = { value: 'strip-slash.example.com' };
+    return e;
+  };
+  r = await gate.handler(stripSlash('/x.js/'));
+  assert.strictEqual(r.statusCode, 403, 'a handler that rewrites /x.js/ to /x.js is checked again after the rewrite');
+  r = await gate.handler(stripSlash('/issues/'));
+  assert.strictEqual(r.uri, '/issues', 'a rewrite that still names a route passes');
+
+  r = await gate.handler(ev('/x.js/', { cookies }));
+  assert.ok(r.statusCode === 403 || /\.html$/.test(r.uri), '/x.js/ never reaches a non-HTML object');
+
   r = await gate.handler(ev('/issues/12'));
   assert.strictEqual(r.statusCode, 302);
   assert.strictEqual(r.headers.location.value, '/_auth/login?next=' + encodeURIComponent('/issues/12'));
