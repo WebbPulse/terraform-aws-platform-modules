@@ -98,6 +98,8 @@ not start with `ey`, which is where a JWT header begins.
 | `signing_key_ssm_parameter_name` | SSM parameter the keygen Lambda writes the cookie signing private key to (SecureString; the name only) |
 | `signing_key_ssm_parameter_arn` | ARN of that SSM parameter, for the `ssm:GetParameter` grant |
 | `signing_key_pair_id` | CloudFront public key id for the `CloudFront-Key-Pair-Id` cookie |
+| `signing_key_pair_id_ssm_parameter_name` | SSM String parameter `<prefix>/signing-key-pair-id` holding that id; rewritten in the same apply that rotates the key, so e2e reads id and key together |
+| `signing_key_pair_id_ssm_parameter_arn` | ARN of that parameter; `ci_reader_policy_statements` already grants `ssm:GetParameter` on it |
 | `cookie_domain` | Domain the signed session cookies are scoped to with `cookie_scope = "domain"` |
 | `cookie_scope` | The cookie scope in force, `domain` or `host` |
 | `signed_policy_resources` | Every policy `Resource` the login Lambda signs and the authorizer accepts |

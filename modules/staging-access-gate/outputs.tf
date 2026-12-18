@@ -144,6 +144,16 @@ output "cookie_domain" {
   value       = var.cookie_domain
 }
 
+output "signing_key_pair_id_ssm_parameter_name" {
+  description = "SSM String parameter holding signing_key_pair_id, beside the signing key parameter. It changes in the same apply as the key, so e2e can read the id and the key from SSM together instead of from a hand-set variable that lags a rotation."
+  value       = aws_ssm_parameter.signing_key_pair_id.name
+}
+
+output "signing_key_pair_id_ssm_parameter_arn" {
+  description = "ARN of the signing key pair id parameter. ci_reader_policy_statements already grants ssm:GetParameter on it."
+  value       = aws_ssm_parameter.signing_key_pair_id.arn
+}
+
 output "cookie_scope" {
   description = "The cookie_scope the gate runs with, domain or host, echoed back so anything minting session cookies with the signing key sets the Domain attribute the same way the login Lambda does."
   value       = var.cookie_scope

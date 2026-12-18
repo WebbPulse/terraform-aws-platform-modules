@@ -12,6 +12,14 @@ resource "aws_ssm_parameter" "origin_verify" {
   tier             = "Standard"
 }
 
+resource "aws_ssm_parameter" "signing_key_pair_id" {
+  name        = "${local.ssm_prefix}/signing-key-pair-id"
+  description = "CloudFront public key id for the CloudFront-Key-Pair-Id cookie, paired with the private key in ${local.signing_key_parameter_name}. Terraform rewrites it in the same apply that rotates the key, so anything minting session cookies reads a matching pair."
+  type        = "String"
+  value       = aws_cloudfront_public_key.signing.id
+  tier        = "Standard"
+}
+
 removed {
   from = aws_ssm_parameter.signing_key
 
