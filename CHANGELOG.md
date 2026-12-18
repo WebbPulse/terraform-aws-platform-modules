@@ -7,6 +7,34 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.95.0
+
+Targets 2.95.0.
+
+### `spa-frontend`, `staging-access-gate`: let the API's 403 through on a gated `api_origin` distribution
+
+**No plan change** for any consumer without `api_origin` (PLAT-801). In 2.93.0 a gated distribution
+with `api_origin` kept the gate's distribution-wide 403 custom error response, so the API's own 403
+came back as the HTML sign-in page. Dropping that page alone was not enough: CloudFront verifies the
+signed cookie before the viewer-request function runs, so a deep link without a session would get a
+raw CloudFront 403 instead of a login redirect.
+
+With `api_origin` and `access_gate` both set, the distribution now renders no custom error response
+at all, and its default behavior drops `trusted_key_groups` and relies on the gate function. The new
+`access_gate.signed_path_patterns` (required in that shape, refused otherwise) lists the non-HTML
+objects the site serves, such as `/assets/*`; each becomes an ordered behavior, after every other,
+with `trusted_key_groups` and no function. The module-built response headers policy adds
+`X-Robots-Tag: noindex, nofollow`, and `sign_spa_shell` and a caller-owned
+`response_headers_policy_id` are refused in that shape.
+
+The gate needs the new `unsigned_document_routes = true` for it, which spa-frontend requires and
+reads from `spa_frontend_access_gate`. Its function then refuses a session whose
+`CloudFront-Key-Pair-Id` is not the public key from the same apply, so a rotated key sends the
+viewer to login; answers 403 to every non-API path that is not an extensionless route or an `.html`
+page, so an unverified cookie only ever reaches documents; and sends the login return path only when
+it is a same-origin relative path, otherwise `/`. Left false, the default, the function renders byte
+for byte as before. Staging gates only; SEC signed off on the design.
+
 ## 2.94.0
 
 Targets 2.94.0.
@@ -50,19 +78,9 @@ distribution, API 403 responses keep their status but carry the sign-in page as 
 
 ## 2.92.0
 
-Targets 2.92.0.
-
-### `github-actions-role`: render rename-proof subjects from a `repository` input
-
-**No plan change** for existing callers (PLAT-541). A new optional `repository` input takes the
-owner and repository names and numeric ids, plus `environments`, `branches` and `pull_request`, and
-renders one `repo:OWNER@OWNER_ID/NAME@ID:<claim>` subject per claim. That is the immutable form a
-repository with id-based subject claims issues, so a CI or deploy role built from it accepts the
-tokens its repository actually sends, and a re-registered owner or repository name cannot pass it.
-The plain `repo:OWNER/NAME` form is never rendered. The rendered subjects merge after `subjects`,
-with duplicates dropped, and a single subject still renders as a bare string. `subjects` now
-defaults to `[]`; at least one of `subjects` or `repository` must be set. A new `subjects` output
-lists every claim the trust policy admits.
+`github-actions-role`: a new optional `repository` input renders rename-proof
+`repo:OWNER@OWNER_ID/NAME@ID:<claim>` subjects, and `subjects` defaults to `[]` (PLAT-541). No plan
+change for existing callers.
 
 ## 2.91.0
 

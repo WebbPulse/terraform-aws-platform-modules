@@ -123,6 +123,13 @@ variable "viewer_request_handler_js" {
   default     = ""
 }
 
+variable "unsigned_document_routes" {
+  description = "Build the gate function for a spa-frontend distribution with api_origin set, whose default behavior has no trusted_key_groups, so CloudFront does not verify the session cookie there. The function then also refuses a session whose CloudFront-Key-Pair-Id is not this apply's signing key, so a rotated key sends the viewer to login instead of serving a page whose signed assets fail; answers 403 to any non-API path that is not an extensionless route or an .html page, so only documents are served on an unverified cookie; and sends the login return path only when it is a same-origin relative path, otherwise the site root. For staging gates only. False, the default, renders the function byte for byte as before."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "viewer_request_handlers" {
   description = <<-EOT
     Extra viewer-request functions, one per key, for gating more distributions than the one

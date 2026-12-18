@@ -2,6 +2,9 @@ ${app_handler}
 
 var AUTH_PREFIX = '${auth_prefix}';
 var API_PREFIX = '${api_prefix}';
+%{ if unsigned_document_routes ~}
+var SIGNING_KEY_PAIR_ID = '${signing_key_pair_id}';
+%{ endif ~}
 var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 var SECURITY_HEADERS = {
   'strict-transport-security': 'max-age=31536000; includeSubDomains',
@@ -60,6 +63,11 @@ function sessionLooksLive(request) {
   if (duplicated(policy) || duplicated(signature) || duplicated(keyPairId)) {
     return false;
   }
+%{ if unsigned_document_routes ~}
+  if (keyPairId.value !== SIGNING_KEY_PAIR_ID) {
+    return false;
+  }
+%{ endif ~}
   var match = decodePolicy(policy.value).match(/"AWS:EpochTime":\s*(\d+)/);
   if (!match) {
     return false;
@@ -82,6 +90,22 @@ function secured(response) {
   return response;
 }
 
+%{ if unsigned_document_routes ~}
+/** True for a path the unsigned default behavior may serve: an extensionless route or an HTML page. */
+function isDocument(uri) {
+  var last = uri.substring(uri.lastIndexOf('/') + 1);
+  return last.indexOf('.') < 0 || /\.html?$/.test(last);
+}
+
+/** The login return path: same-origin and relative, otherwise the site root. */
+function safeNext(next) {
+  if (next.charAt(0) !== '/' || next.indexOf('//') >= 0 || next.indexOf('\\') >= 0 || /^\/[a-zA-Z][a-zA-Z0-9+.-]*:/.test(next)) {
+    return '/';
+  }
+  return next;
+}
+
+%{ endif ~}
 /** Rebuilds the request query string, preserving multi-value parameters. */
 function queryString(request) {
   var parts = [];
@@ -117,6 +141,21 @@ async function handler(event) {
 
   var next = uri + queryString(request);
   var isApi = uri.startsWith(API_PREFIX);
+%{ if unsigned_document_routes ~}
+  next = safeNext(next);
+
+  if (!isApi && !isDocument(uri)) {
+    return secured({
+      statusCode: 403,
+      statusDescription: 'Forbidden',
+      headers: {
+        'content-type': { value: 'text/plain' },
+        'cache-control': { value: 'no-store' },
+      },
+      body: 'Forbidden',
+    });
+  }
+%{ endif ~}
 
   if (!isApi) {
     var result = await appHandler(event);

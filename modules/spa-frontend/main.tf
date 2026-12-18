@@ -99,7 +99,7 @@ resource "aws_cloudfront_distribution" "this" {
     default_ttl = local.use_policies ? null : var.forwarded_values.default_ttl
     max_ttl     = local.use_policies ? null : var.forwarded_values.max_ttl
 
-    trusted_key_groups = local.gate_enabled ? [var.access_gate.key_group_id] : null
+    trusted_key_groups = local.gate_enabled && !local.gate_unsigned_documents ? [var.access_gate.key_group_id] : null
 
     dynamic "function_association" {
       for_each = local.viewer_request_function_arn == null ? [] : [local.viewer_request_function_arn]
@@ -240,6 +240,42 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  dynamic "ordered_cache_behavior" {
+    for_each = local.gate_unsigned_documents ? var.access_gate.signed_path_patterns : []
+
+    content {
+      path_pattern           = ordered_cache_behavior.value
+      target_origin_id       = var.origin_id
+      viewer_protocol_policy = "redirect-to-https"
+      allowed_methods        = ["GET", "HEAD"]
+      cached_methods         = ["GET", "HEAD"]
+      compress               = true
+
+      cache_policy_id            = local.use_policies ? var.cache_policy_id : null
+      origin_request_policy_id   = local.use_policies ? var.origin_request_policy_id : null
+      response_headers_policy_id = local.response_headers_policy_id
+
+      dynamic "forwarded_values" {
+        for_each = local.use_policies ? [] : [var.forwarded_values]
+
+        content {
+          query_string = forwarded_values.value.query_string
+          headers      = forwarded_values.value.headers
+
+          cookies {
+            forward = forwarded_values.value.cookies_forward
+          }
+        }
+      }
+
+      min_ttl     = local.use_policies ? null : var.forwarded_values.min_ttl
+      default_ttl = local.use_policies ? null : var.forwarded_values.default_ttl
+      max_ttl     = local.use_policies ? null : var.forwarded_values.max_ttl
+
+      trusted_key_groups = [var.access_gate.key_group_id]
+    }
+  }
+
   dynamic "custom_error_response" {
     for_each = toset(local.spa_fallback_error_codes)
 
@@ -263,7 +299,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   dynamic "custom_error_response" {
-    for_each = local.gate_enabled ? [local.gate_session_required_path] : []
+    for_each = local.gate_enabled && !local.gate_unsigned_documents ? [local.gate_session_required_path] : []
 
     content {
       error_code            = 403
@@ -307,6 +343,31 @@ resource "aws_cloudfront_distribution" "this" {
     precondition {
       condition     = !local.api_origin_enabled || var.viewer_request_function == null || try(var.viewer_request_function.prerendered_paths, null) != null
       error_message = "api_origin with viewer_request_function needs viewer_request_function.prerendered_paths (an empty list when nothing is prerendered), so the function sends SPA routes to /index.html instead of relying on the error-code fallback api_origin removes."
+    }
+
+    precondition {
+      condition     = !local.gate_unsigned_documents || length(var.access_gate.signed_path_patterns) > 0
+      error_message = "api_origin behind an access gate needs access_gate.signed_path_patterns listing every non-HTML object the site serves, such as [\"/assets/*\"]: the default behavior is unsigned there, and the gate function refuses any non-HTML path it receives."
+    }
+
+    precondition {
+      condition     = !local.gate_unsigned_documents || var.access_gate.unsigned_document_routes
+      error_message = "api_origin behind an access gate needs a gate built with unsigned_document_routes = true, whose function checks the session's key pair id, refuses non-HTML paths and sanitizes the login return path, because the default behavior no longer has CloudFront verify the signed cookie."
+    }
+
+    precondition {
+      condition     = !local.gate_enabled || local.api_origin_enabled || (!var.access_gate.unsigned_document_routes && length(var.access_gate.signed_path_patterns) == 0)
+      error_message = "access_gate.unsigned_document_routes and access_gate.signed_path_patterns only apply with api_origin set; without it the default behavior stays signed and that gate function would refuse every asset."
+    }
+
+    precondition {
+      condition     = !local.gate_unsigned_documents || !var.access_gate.sign_spa_shell
+      error_message = "api_origin behind an access gate cannot sign the SPA shell: a viewer without a session would get CloudFront's raw 403, since there is no sign-in error page."
+    }
+
+    precondition {
+      condition     = !local.gate_unsigned_documents || local.security_headers_create
+      error_message = "api_origin behind an access gate needs the module-built response headers policy (security_headers.enabled with no response_headers_policy_id), which adds X-Robots-Tag noindex to the unsigned pages."
     }
   }
 }

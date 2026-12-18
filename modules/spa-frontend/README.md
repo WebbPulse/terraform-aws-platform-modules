@@ -98,6 +98,8 @@ access_gate = {
   login_origin_id                                        = optional(string, "access-gate-login")
   session_required_path                                  = optional(string)
   sign_spa_shell                                         = optional(bool, false)
+  signed_path_patterns                                   = optional(list(string), [])
+  unsigned_document_routes                               = optional(bool, false)
 
   api_origin_domain_name    = optional(string)
   api_path_pattern          = optional(string)
@@ -266,11 +268,22 @@ module "frontend" {
   rewrite routes to the shell itself.
 - With `access_gate`, the API behavior carries neither `trusted_key_groups` nor the gate function.
   Attach the gate's authorizer to the API (`http_api_attached`): it checks the forwarded session
-  cookie as it does on a direct call. The default behavior keeps `trusted_key_groups`, because the
-  gate function only checks that a session cookie is present and unexpired, and only CloudFront
-  verifies its signature. So the gate's 403 sign-in page stays as well. On a gated distribution the
-  API's own 403 responses keep their status but carry that page as the body. The `access_gate`
-  `api_*` proxy members are refused alongside `api_origin`.
+  cookie as it does on a direct call. The `access_gate` `api_*` proxy members are refused alongside
+  `api_origin`.
+- **With `access_gate`, the default behavior is unsigned** (staging gates only). CloudFront verifies
+  the signed cookie before the viewer-request function runs, so a signed default behavior needs the
+  gate's 403 sign-in page, and that page would replace the API's own 403s. Instead the module renders
+  no 403 page, drops `trusted_key_groups` from the default behavior and relies on the gate function,
+  which must come from a gate built with `unsigned_document_routes = true`. That function redirects a
+  viewer without a live session to login, refuses a session from another signing key, answers 403 to
+  any non-HTML path, and only returns to a same-origin relative path after login.
+  `access_gate.signed_path_patterns` is required: list every non-HTML object the site serves, such
+  as `["/assets/*", "*.png", "/site.webmanifest"]`. Each becomes an ordered behavior after every
+  other, with `trusted_key_groups` and no function, so the bundle is still signature-checked. Anything
+  that must answer anonymously, such as `/.well-known/*`, goes in `public_paths`. A forged but
+  well-formed cookie can reach the HTML documents, never the bundle or the API, and the module-built
+  response headers policy adds `X-Robots-Tag: noindex, nofollow`. `sign_spa_shell` and a caller-owned
+  `response_headers_policy_id` are refused in this shape.
 - `read_timeout` defaults to 30 seconds, which covers API Gateway's 29 second integration limit.
   Values above 60 need an AWS quota increase and are refused.
 - The API sees CloudFront's address as the connection's source IP. Rate limits and audit logs keyed

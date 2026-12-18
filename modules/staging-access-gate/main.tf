@@ -36,6 +36,9 @@ resource "aws_cloudfront_function" "handler" {
     app_handler = each.value.handler_js == "" ? local.default_app_handler : each.value.handler_js
     auth_prefix = var.auth_path_prefix
     api_prefix  = var.api_path_prefix
+
+    unsigned_document_routes = var.unsigned_document_routes
+    signing_key_pair_id      = var.unsigned_document_routes ? aws_cloudfront_public_key.signing.id : ""
   })
 }
 
@@ -49,5 +52,8 @@ resource "aws_cloudfront_function" "gate" {
     app_handler = var.viewer_request_handler_js == "" ? local.default_app_handler : var.viewer_request_handler_js
     auth_prefix = var.auth_path_prefix
     api_prefix  = var.api_path_prefix
+
+    unsigned_document_routes = var.unsigned_document_routes
+    signing_key_pair_id      = var.unsigned_document_routes ? aws_cloudfront_public_key.signing.id : ""
   })
 }
