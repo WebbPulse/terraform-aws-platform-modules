@@ -30,6 +30,32 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   dynamic "origin" {
+    for_each = local.api_origin_enabled ? [var.api_origin] : []
+
+    content {
+      domain_name = origin.value.domain_name
+      origin_id   = origin.value.origin_id
+
+      custom_origin_config {
+        http_port              = 80
+        https_port             = 443
+        origin_protocol_policy = "https-only"
+        origin_ssl_protocols   = ["TLSv1.2"]
+        origin_read_timeout    = origin.value.read_timeout
+      }
+
+      dynamic "custom_header" {
+        for_each = nonsensitive(toset(keys(var.api_origin_custom_headers)))
+
+        content {
+          name  = custom_header.value
+          value = var.api_origin_custom_headers[custom_header.value]
+        }
+      }
+    }
+  }
+
+  dynamic "origin" {
     for_each = local.gate_api_proxy_enabled ? [1] : []
 
     content {
@@ -82,6 +108,21 @@ resource "aws_cloudfront_distribution" "this" {
         event_type   = "viewer-request"
         function_arn = function_association.value
       }
+    }
+  }
+
+  dynamic "ordered_cache_behavior" {
+    for_each = local.api_origin_enabled ? [var.api_origin] : []
+
+    content {
+      path_pattern             = ordered_cache_behavior.value.path_pattern
+      target_origin_id         = ordered_cache_behavior.value.origin_id
+      viewer_protocol_policy   = "https-only"
+      allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+      cached_methods           = ["GET", "HEAD"]
+      compress                 = true
+      cache_policy_id          = local.managed_cache_policy_caching_disabled
+      origin_request_policy_id = local.managed_origin_request_policy_all_viewer_except_host_header
     }
   }
 
@@ -246,6 +287,28 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = local.distribution_tags
+
+  lifecycle {
+    precondition {
+      condition     = !local.api_origin_enabled || !local.not_found_page_enabled
+      error_message = "api_origin and not_found_page_path cannot be combined: CloudFront custom error responses are distribution-wide, so a 404 page would also replace the API's own 404 responses."
+    }
+
+    precondition {
+      condition     = !local.api_origin_enabled || !local.gate_api_proxy_enabled
+      error_message = "api_origin and the access_gate api_* proxy members both proxy an API; set api_origin alone."
+    }
+
+    precondition {
+      condition     = !local.api_origin_enabled || local.viewer_request_function_arn != null
+      error_message = "api_origin needs a viewer-request function to resolve SPA routes, since the distribution then has no error-code fallback to the shell. Set viewer_request_function with prerendered_paths, or a viewer_request_function_arn or access gate handler that rewrites routes to the shell itself."
+    }
+
+    precondition {
+      condition     = !local.api_origin_enabled || var.viewer_request_function == null || try(var.viewer_request_function.prerendered_paths, null) != null
+      error_message = "api_origin with viewer_request_function needs viewer_request_function.prerendered_paths (an empty list when nothing is prerendered), so the function sends SPA routes to /index.html instead of relying on the error-code fallback api_origin removes."
+    }
+  }
 }
 
 check "deprecated_origin_verify_header_value_is_unset" {

@@ -1,6 +1,8 @@
 locals {
   viewer_request_function_enabled = var.viewer_request_function != null
 
+  viewer_request_prerendered_paths = try(var.viewer_request_function.prerendered_paths, null)
+
   viewer_request_canonical_host = (
     local.viewer_request_function_enabled ? var.viewer_request_function.canonical_host : "apex"
   )
@@ -26,11 +28,14 @@ locals {
   viewer_request_handler_js = (
     !local.viewer_request_function_enabled ? null :
     local.viewer_request_canonical_host == "none"
-    ? templatefile("${path.module}/viewer_request/app_handler_no_redirect.js.tftpl", {})
+    ? templatefile("${path.module}/viewer_request/app_handler_no_redirect.js.tftpl", {
+      prerendered_paths = local.viewer_request_prerendered_paths
+    })
     : templatefile("${path.module}/viewer_request/app_handler.js.tftpl", {
       canonical_host_name  = local.viewer_request_canonical_host_name
       redirect_from_host   = local.viewer_request_redirect_from_host
       redirect_description = local.viewer_request_redirect_description
+      prerendered_paths    = local.viewer_request_prerendered_paths
     })
   )
 

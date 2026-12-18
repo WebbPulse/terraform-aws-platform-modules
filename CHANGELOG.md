@@ -7,6 +7,31 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.93.0
+
+Targets 2.93.0.
+
+### `spa-frontend`: serve an API same-origin through the distribution
+
+**No plan change** for existing callers (PLAT-767). A new `api_origin` input, default `null`, adds
+a custom origin for an API host and a first ordered behavior for `path_pattern` (default `/api/*`).
+The behavior allows all methods, uses the managed CachingDisabled and AllViewerExceptHostHeader
+policies, and compresses responses. A browser then reaches the API on the site's own host, with no
+CORS preflight and over HTTP/2 or HTTP/3 (STUP-1122). The new `api_origin_custom_headers` input is
+sensitive and adds headers such as an origin verification secret.
+
+CloudFront error responses apply to the whole distribution and would turn the API's 403 and 404
+into the SPA shell. With `api_origin` set, the module therefore renders no SPA fallback, grants
+`s3:ListBucket` and refuses `not_found_page_path`. SPA routing moves into the viewer-request
+function: the new `viewer_request_function.prerendered_paths` sends each listed route to
+`<route>/index.html` and every other extensionless path to `/index.html`. Leaving it null renders
+the function byte for byte as before.
+
+Behind an `access_gate`, the API behavior carries no `trusted_key_groups` and no function, and the
+API's gate authorizer checks the forwarded cookie. The default behavior keeps its signed cookie
+check and the 403 sign-in page, because the gate function does not verify signatures. On a gated
+distribution, API 403 responses keep their status but carry the sign-in page as the body.
+
 ## 2.92.0
 
 Targets 2.92.0.
@@ -42,25 +67,8 @@ override.
 
 ## 2.90.0
 
-Targets 2.90.0.
-
-### `http-api`, `staging-access-gate`: every module Lambda runs on Node.js 26
-
-**Plan change**: in-place runtime updates only (PLAT-694). Lambda ends Node.js 22 support on
-2027-05-30, blocks new Node.js 22 functions on 2027-07-29 and refuses updates to existing ones on
-2027-08-31, after which any Terraform change to such a function fails. Every Node function the
-modules ship moves from `nodejs22.x` to `nodejs26.x`, the newest runtime Lambda supports, until
-2029-04-30. The handlers use only Node built-ins, and their unit tests now run on Node 26 in CI.
-
-- `staging-access-gate`: the authorizer, login, confirm and keygen functions each plan one in-place
-  `runtime` update. Their packages do not change, and the keygen and confirm invocations do not
-  re-run, so the CloudFront public key, key group and viewer-request functions are untouched and no
-  session cookie is invalidated.
-- `http-api`: a caller with `identity_jwt.mode = "lambda"` plans one in-place `runtime` update of
-  `aws_lambda_function.identity_lambda`. Native mode, the default, sees no plan change.
-- `lambda-function` takes `runtime` from the caller and has no default or allow list, so nothing
-  changes for its consumers: a caller that pins `nodejs22.x` keeps it, and should move to
-  `nodejs26.x` before 2027-05-30. The examples now use `nodejs26.x`.
+`http-api`, `staging-access-gate`: every module Lambda moves from `nodejs22.x` to `nodejs26.x`
+(PLAT-694). In-place `runtime` updates only; `lambda-function` takes the runtime from its caller.
 
 ## 2.89.0
 
