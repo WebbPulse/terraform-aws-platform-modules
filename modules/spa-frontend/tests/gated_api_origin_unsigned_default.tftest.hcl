@@ -23,6 +23,15 @@ variables {
   }
 }
 
+run "with_api_origin_the_gated_default_behavior_clears_its_key_group_explicitly" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.default_cache_behavior[0].trusted_key_groups != null && length(aws_cloudfront_distribution.this.default_cache_behavior[0].trusted_key_groups) == 0
+    error_message = "The unsigned default behavior must set trusted_key_groups to an empty list, not null: the AWS provider keeps the live key group on an in-place update when the argument is null, so an existing gated distribution would stay signed."
+  }
+}
+
 run "with_api_origin_the_gated_default_behavior_is_unsigned" {
   command = apply
 

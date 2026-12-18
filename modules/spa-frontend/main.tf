@@ -99,7 +99,7 @@ resource "aws_cloudfront_distribution" "this" {
     default_ttl = local.use_policies ? null : var.forwarded_values.default_ttl
     max_ttl     = local.use_policies ? null : var.forwarded_values.max_ttl
 
-    trusted_key_groups = local.gate_enabled && !local.gate_unsigned_documents ? [var.access_gate.key_group_id] : null
+    trusted_key_groups = local.gate_unsigned_documents ? [] : local.gate_enabled ? [var.access_gate.key_group_id] : null
 
     dynamic "function_association" {
       for_each = local.viewer_request_function_arn == null ? [] : [local.viewer_request_function_arn]
