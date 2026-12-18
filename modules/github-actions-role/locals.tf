@@ -2,7 +2,23 @@ locals {
   oidc_provider_url = "https://token.actions.githubusercontent.com"
   oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.this[0].arn : var.oidc_provider_arn
 
-  trust_subjects = jsondecode(length(var.subjects) == 1 ? jsonencode(var.subjects[0]) : jsonencode(var.subjects))
+  repository_subject_prefix = var.repository == null ? null : format(
+    "repo:%s@%d/%s@%d",
+    var.repository.owner,
+    var.repository.owner_id,
+    var.repository.name,
+    var.repository.id,
+  )
+
+  repository_subjects = var.repository == null ? [] : concat(
+    [for e in var.repository.environments : "${local.repository_subject_prefix}:environment:${e}"],
+    [for b in var.repository.branches : "${local.repository_subject_prefix}:ref:refs/heads/${b}"],
+    var.repository.pull_request ? ["${local.repository_subject_prefix}:pull_request"] : [],
+  )
+
+  all_subjects = distinct(concat(var.subjects, local.repository_subjects))
+
+  trust_subjects = jsondecode(length(local.all_subjects) == 1 ? jsonencode(local.all_subjects[0]) : jsonencode(local.all_subjects))
 
   statement_lists = {
     inline  = var.policy_statements

@@ -36,7 +36,8 @@ module "github_actions_role" {
 | `max_session_duration` | Maximum session duration in seconds, 3600 to 43200 | `3600` |
 | `permissions_boundary_arn` | ARN of a permissions boundary policy to set on the role | `null` |
 | `tags` | Tags on the role and, when created here, the OIDC provider | `{}` |
-| `subjects` | GitHub OIDC `sub` claims allowed to assume the role, matched with `StringLike`; `*` and `?` rejected unless `allow_wildcard_subjects` | required |
+| `subjects` | GitHub OIDC `sub` claims allowed to assume the role, matched with `StringLike`; `*` and `?` rejected unless `allow_wildcard_subjects`. Set this, `repository`, or both | `[]` |
+| `repository` | `{ owner, owner_id, name, id, environments, branches, pull_request }`, rendered into rename-proof `repo:OWNER@OWNER_ID/NAME@ID:<claim>` subjects and merged after `subjects` | `null` |
 | `allow_wildcard_subjects` | Accept `*` and `?` in `subjects` | `false` |
 | `audience` | Required `aud` claim and the created provider's client id | `"sts.amazonaws.com"` |
 | `create_oidc_provider` | Create the account's `token.actions.githubusercontent.com` provider | `true` |
@@ -97,12 +98,16 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `managed_policy_arns` | ARNs of the managed policies the module created, keyed by preset or `managed_statements` |
 | `preset_policy_attachment_ids` | IDs of the role attachments of those policies, same keys, for `depends_on` |
 | `lambda_artifact_bucket_name` | The artifact bucket `lambda_artifact_upload` resolved, or null; pass it to `lambda-api` instead of rebuilding the name |
+| `subjects` | Every `sub` claim the trust policy admits: `subjects`, then what `repository` rendered |
 
 ## Gotchas
 
 - Newer repositories get immutable OIDC subjects of the form
-  `repo:WebbPulse@<org-id>/<repo>@<repo-id>`. Read the org's `sub_claim_prefix` before writing a
-  trust policy rather than assuming the `repo:OWNER/NAME` form.
+  `repo:WebbPulse@<org-id>/<repo>@<repo-id>`. Pass `repository` with the owner and repository ids
+  and the module renders that form for each environment, branch and `pull_request` claim. It never
+  renders the plain `repo:OWNER/NAME` form: a freed owner name can be re-registered, and whoever
+  takes it would pass a plain-form trust. A repository that still issues the plain form lists it in
+  `subjects`.
 - Since 2.38.0 `subjects` rejects `*` and `?`. `repo:ORG/REPO:*` trusts every workflow on every
   branch and pull request, so a deploy role should name `environment:<env>` or
   `ref:refs/heads/<branch>` claims. A role that already trusts a wildcard keeps its trust policy

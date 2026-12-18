@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.92.0
+
+Targets 2.92.0.
+
+### `github-actions-role`: render rename-proof subjects from a `repository` input
+
+**No plan change** for existing callers (PLAT-541). A new optional `repository` input takes the
+owner and repository names and numeric ids, plus `environments`, `branches` and `pull_request`, and
+renders one `repo:OWNER@OWNER_ID/NAME@ID:<claim>` subject per claim. That is the immutable form a
+repository with id-based subject claims issues, so a CI or deploy role built from it accepts the
+tokens its repository actually sends, and a re-registered owner or repository name cannot pass it.
+The plain `repo:OWNER/NAME` form is never rendered. The rendered subjects merge after `subjects`,
+with duplicates dropped, and a single subject still renders as a bare string. `subjects` now
+defaults to `[]`; at least one of `subjects` or `repository` must be set. A new `subjects` output
+lists every claim the trust policy admits.
+
 ## 2.91.0
 
 Targets 2.91.0.
@@ -48,20 +64,9 @@ modules ship moves from `nodejs22.x` to `nodejs26.x`, the newest runtime Lambda 
 
 ## 2.89.0
 
-Targets 2.89.0.
-
-### `staging-access-gate`: sign session cookies with SHA256 and verify both algorithms
-
-**No plan change** to any input, output or resource argument for existing callers (PLAT-556). The
-login and authorizer Lambda packages change, so both functions update their code in place; the
-CloudFront public key, key group and viewer-request function do not change. The login Lambda now
-signs the policy with RSA-SHA256 and sets a fourth cookie, `CloudFront-Hash-Algorithm=SHA256`, with
-the same domain or host scope, path, Secure, HttpOnly, SameSite and lifetime as the other three, and
-logout and the parent-domain eviction expire it with them. The HTTP API authorizer reads
-`CloudFront-Hash-Algorithm`: absent means RSA-SHA1, as it does to CloudFront, `SHA256` means
-RSA-SHA256, and any other value is refused. Cookies minted with SHA1, such as the webbpulse-python
-e2e fixture's today, keep working, so consumers bump and apply first, and webbpulse-python then
-moves its fixture to SHA256.
+`staging-access-gate`: the login Lambda signs session cookies with RSA-SHA256 and sets
+`CloudFront-Hash-Algorithm=SHA256`, and the authorizer verifies both SHA256 and SHA1 signatures
+(PLAT-556). No plan change to inputs or outputs; the login and authorizer packages update in place.
 
 ## 2.88.0
 
