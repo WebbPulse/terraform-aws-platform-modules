@@ -154,13 +154,15 @@ function needsSiteHostLogin(event) {
 /**
  * Accepts an absolute-path target on the signing host, or, unless host scoped, an
  * https URL on a host under COOKIE_DOMAIN with no credentials or port. Anything
- * else, and anything under the auth prefix, collapses to the site root.
+ * else, anything under the auth prefix, and anything holding a control character
+ * (which a browser strips, so /<tab>/evil.com would become //evil.com) collapses
+ * to the site root.
  *
  * @param {unknown} value The requested next target.
  * @returns {string} A path starting with a single slash, or an https URL.
  */
 function safeNext(value) {
-  if (typeof value !== 'string' || value === '') {
+  if (typeof value !== 'string' || value === '' || /[\u0000-\u001f\u007f]/.test(value)) {
     return '/';
   }
   if (value.startsWith('https://') && !hostScoped()) {

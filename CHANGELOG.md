@@ -7,6 +7,18 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.95.2
+
+Targets 2.95.2.
+
+### `staging-access-gate`: refuse a login return path that holds a control character
+
+Fixes an open redirect in the login Lambda (SEC-67). `safeNext` already refused `//`, `/\` and any
+backslash, but a browser strips tabs and newlines from a `Location` header, so
+`/_auth/login?next=/%09/evil.com` came back as `/\t/evil.com`, passed the check, and landed the
+viewer on `//evil.com`. Any `next` holding a character below 0x20 or 0x7f now collapses to `/`.
+In-place update of the login Lambda's code only; no other plan change.
+
 ## 2.95.1
 
 Targets 2.95.1.
@@ -51,19 +63,8 @@ for byte as before. Staging gates only; SEC signed off on the design.
 
 ## 2.94.0
 
-Targets 2.94.0.
-
-### `staging-access-gate`: publish the CloudFront key pair id to SSM beside the signing key
-
-**Plan change**: one new resource (PLAT-763). A String parameter `<ssm prefix>/signing-key-pair-id`
-now holds the id of the gate's CloudFront public key, next to the `signing-private-key`
-SecureString. Its value follows `aws_cloudfront_public_key.signing`, so a key rotation updates both
-in the same apply. A CI job that signs CloudFront cookies, such as shared e2e signing in through the
-gate, can then read the id from SSM instead of taking it from a workflow input or a Terraform output.
-`ci_reader_policy_statements` adds the parameter to its `ReadGateParameters` statement. The new
-outputs `signing_key_pair_id_ssm_parameter_name` and `signing_key_pair_id_ssm_parameter_arn` name it.
-The public key, key group and viewer-request functions are unchanged, and no session cookie is
-invalidated.
+`staging-access-gate`: publishes the CloudFront key pair id to SSM as
+`<ssm prefix>/signing-key-pair-id` beside the signing key (PLAT-763). One new resource.
 
 ## 2.93.0
 
