@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.101.0
+
+Targets 2.101.0.
+
+### `ses-forwarder`: keep store-only test inboxes out of forwarding
+
+**No plan change beyond the function** for an existing consumer (PLAT-957). The new
+`store_only_addresses` input, `list(string)` defaulting to `[]`, reaches the handler as
+`STORE_ONLY_ADDRESSES`. A recipient on it, compared lowercased and without a plus tag, is removed
+before routing, so the routing default can never forward it: a message only to store-only addresses
+logs `forward_store_only` and sends nothing, and one that also names a routed recipient is
+forwarded for that recipient alone. The list is Terraform-managed, unlike the hand-edited routing
+document, which is what product staging e2e inboxes that receive live invite tokens need. The
+handler source changes, so every consumer sees an in-place update of the function's code and
+environment; with the default empty list its behavior is unchanged.
+
 ## 2.99.0
 
 Targets 2.99.0.
@@ -47,18 +63,8 @@ browser follows the same-origin return path.
 
 ## 2.97.1
 
-Targets 2.97.1.
-
-### `http-api`: create routes before the stage settings that name them
-
-**No plan change** for any existing consumer (PLAT-898). `aws_apigatewayv2_stage.default` now has
-`depends_on = [aws_apigatewayv2_route.this]`, so an apply that adds a route and gives it a
-`route_settings` entry creates the route before the stage update that throttles it, instead of
-leaving the order to chance and risking API Gateway rejecting a setting for an unknown route key.
-`depends_on` adds an ordering edge only; an existing stage's plan is unchanged. Routes behind the
-identity JWT authorizer (`require_identity_jwt = true` or `authorizer = "identity_jwt"`) are not
-covered: their authorizer already waits on the stage, so ordering them too would form a cycle.
-Give such a route its settings in a later apply.
+`http-api`: routes are created before the stage settings that name them (PLAT-898). No plan change
+for any existing consumer.
 
 ## 2.97.0
 

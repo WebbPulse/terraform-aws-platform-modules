@@ -122,6 +122,29 @@ run "a_trusted_sender_domain_must_be_a_bare_lowercase_domain" {
   expect_failures = [var.trusted_sender_domains]
 }
 
+run "a_store_only_address_must_be_a_bare_lowercase_address" {
+  command = plan
+
+  variables {
+    store_only_addresses = ["Flagvane-Staging+e2e@webbpulse.com"]
+  }
+
+  expect_failures = [var.store_only_addresses]
+}
+
+run "store_only_addresses_reach_the_handler" {
+  command = plan
+
+  variables {
+    store_only_addresses = ["flagvane-staging@webbpulse.com", "watchlamp-staging@webbpulse.com"]
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables["STORE_ONLY_ADDRESSES"] == "flagvane-staging@webbpulse.com,watchlamp-staging@webbpulse.com"
+    error_message = "The store-only addresses reach the handler as one comma separated variable."
+  }
+}
+
 run "trusted_sender_domains_reach_the_handler" {
   command = plan
 

@@ -152,6 +152,17 @@ variable "trusted_sender_domains" {
   }
 }
 
+variable "store_only_addresses" {
+  description = "Addresses whose mail is kept in the bucket and never forwarded, whatever the routing document says, such as product staging e2e inboxes that receive live invite tokens. A plus-addressed variant counts as the address, and a message to a store-only address and a routed one is forwarded for the routed one only. Managed by Terraform, unlike the routing document."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for address in var.store_only_addresses : can(regex("^[a-z0-9._-]+@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", address))])
+    error_message = "store_only_addresses must hold lowercase email addresses without a plus tag, such as flagvane-staging@webbpulse.com."
+  }
+}
+
 variable "receipt_rule_arn" {
   description = "ARN of the receipt rule allowed to invoke the function. Null allows any receipt rule in this account."
   type        = string
