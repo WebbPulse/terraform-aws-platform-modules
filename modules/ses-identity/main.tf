@@ -4,14 +4,17 @@ locals {
 
   sending_identity_arn = var.domain == null ? aws_sesv2_email_identity.sender[0].arn : aws_sesv2_email_identity.domain[0].arn
 
-  mail_from_count = var.domain != null && var.mail_from_domain != null ? 1 : 0
-  feedback_count  = var.domain != null && var.set_feedback_attributes ? 1 : 0
+  mail_from_enabled       = var.domain != null && coalesce(var.mail_from_enabled, var.mail_from_domain != null || var.create_dkim_records)
+  effective_mail_from     = local.mail_from_enabled ? coalesce(var.mail_from_domain, "bounce.${coalesce(var.domain, "unset.invalid")}") : null
+  mail_from_count         = local.mail_from_enabled ? 1 : 0
+  create_mail_from_record = local.mail_from_enabled && coalesce(var.create_mail_from_records, var.create_dkim_records)
+  feedback_count          = var.domain != null && var.set_feedback_attributes ? 1 : 0
 
   dkim_token_count  = 3
   dkim_record_count = var.domain != null && var.create_dkim_records ? local.dkim_token_count : 0
   dmarc_count       = var.domain != null && var.dmarc_record != null ? 1 : 0
 
-  mail_from_record_count = local.mail_from_count == 1 && var.create_mail_from_records ? 1 : 0
+  mail_from_record_count = local.create_mail_from_record ? 1 : 0
 
   records_zone_id = coalesce(var.dkim_records_zone_id, "zone-id-unset")
 }
@@ -63,8 +66,18 @@ resource "aws_sesv2_configuration_set" "this" {
     }
 
     precondition {
-      condition     = !var.create_mail_from_records || (var.domain != null && var.mail_from_domain != null && var.dkim_records_zone_id != null)
-      error_message = "create_mail_from_records needs domain, mail_from_domain and dkim_records_zone_id."
+      condition     = var.create_mail_from_records != true || (local.mail_from_enabled && var.dkim_records_zone_id != null)
+      error_message = "create_mail_from_records needs domain, an enabled custom MAIL FROM and dkim_records_zone_id."
+    }
+
+    precondition {
+      condition     = var.mail_from_enabled != false || var.mail_from_domain == null
+      error_message = "mail_from_domain is set but mail_from_enabled is false; drop one of them."
+    }
+
+    precondition {
+      condition     = var.mail_from_domain == null || (var.domain != null && endswith(coalesce(var.mail_from_domain, "unset"), ".${coalesce(var.domain, "unset.invalid")}"))
+      error_message = "mail_from_domain must be a subdomain of domain."
     }
   }
 }
@@ -95,7 +108,7 @@ resource "aws_sesv2_email_identity_mail_from_attributes" "domain" {
   count = local.mail_from_count
 
   email_identity         = aws_sesv2_email_identity.domain[0].email_identity
-  mail_from_domain       = var.mail_from_domain
+  mail_from_domain       = local.effective_mail_from
   behavior_on_mx_failure = var.behavior_on_mx_failure
 }
 

@@ -43,7 +43,8 @@ resource "aws_iam_role_policy" "api_ses" {
 | `domain` | Sending domain verified with Easy DKIM; null sends from `sender_address` | `null` |
 | `sender_address` | Single address verified instead of a domain; exactly one of the two | `null` |
 | `dkim_signing_key_length` | `RSA_1024_BIT` or `RSA_2048_BIT` on the domain identity | `"RSA_2048_BIT"` |
-| `mail_from_domain` | Custom MAIL FROM subdomain; null keeps the SES default | `null` |
+| `mail_from_domain` | Custom MAIL FROM subdomain of `domain`; null uses `bounce.<domain>` when the custom MAIL FROM is on | `null` |
+| `mail_from_enabled` | Custom MAIL FROM on or off; null turns it on when `mail_from_domain` is set or `create_dkim_records` is true | `null` |
 | `behavior_on_mx_failure` | `USE_DEFAULT_VALUE` or `REJECT_MESSAGE` | `"USE_DEFAULT_VALUE"` |
 | `email_forwarding_enabled` | Forward bounces to the identity's own address | `false` |
 | `set_feedback_attributes` | Manage the feedback attribute at all | `true` |
@@ -60,7 +61,7 @@ resource "aws_iam_role_policy" "api_ses" {
 | `dkim_record_ttl` | TTL on the DKIM CNAMEs | `1800` |
 | `dmarc_record` | DMARC policy string published at `_dmarc.<domain>`; null writes none | `null` |
 | `dmarc_record_ttl` | TTL on the DMARC TXT record | `1800` |
-| `create_mail_from_records` | Write the MAIL FROM MX and SPF TXT records at `mail_from_domain` | `false` |
+| `create_mail_from_records` | Write the MAIL FROM MX and SPF TXT records; null follows `create_dkim_records` | `null` |
 | `mail_from_record_ttl` | TTL on the MAIL FROM MX and SPF TXT records | `300` |
 | `verified_recipients` | Addresses verified as recipient identities, explicit list | `[]` |
 | `recipient_tags` | Tags on each recipient identity, merged over `tags` | `{}` |
@@ -94,14 +95,22 @@ resource "aws_iam_role_policy" "api_ses" {
   `dkim_records_zone_id` is set; a product whose zone lives in another account writes them itself
   from the `dkim_tokens` output through its own `aws.dns` provider, because a module cannot take a
   provider alias conditionally.
+- A domain identity whose records the module writes (`create_dkim_records = true`) gets a custom
+  MAIL FROM of `bounce.<domain>` and its MX and SPF records by default, so SPF aligns with the
+  sending domain and DMARC does not rest on DKIM alone. `mail_from_enabled = false` keeps the SES
+  default MAIL FROM, and `create_mail_from_records = false` keeps the MAIL FROM but leaves the
+  records to the caller.
 - `create_mail_from_records` writes the two records SES checks before it uses a custom MAIL FROM:
-  an MX at `mail_from_domain` pointing at `feedback-smtp.<region>.amazonses.com` for the provider's
+  an MX at the MAIL FROM domain pointing at `feedback-smtp.<region>.amazonses.com` for the provider's
   region, and an SPF TXT of `v=spf1 include:amazonses.com ~all`. Without the MX, SES falls back to
   its default MAIL FROM (or rejects the send under `REJECT_MESSAGE`). The records go in
   `dkim_records_zone_id`, so a product that wrote them by hand adopts them with `moved` blocks from
   its own `aws_route53_record` addresses to `module.ses.aws_route53_record.mail_from_mx[0]` and
   `module.ses.aws_route53_record.mail_from_spf[0]`. The TTL defaults to 300 to match the hand
   written records, so the move is a no-op.
+- SES production access is not managed here. hashicorp/aws 6.75.0, the newest release this repo
+  allows, has no resource for the account's production access, so a production account leaves
+  the sandbox through a support request.
 - `manage_account_vdm_attributes` and `aws_sesv2_account_vdm_attributes` are account scoped, not
   configuration set scoped. Exactly one module instance per account and region may set it true, and
   two that do will fight on every plan. It defaults to false for that reason, and
