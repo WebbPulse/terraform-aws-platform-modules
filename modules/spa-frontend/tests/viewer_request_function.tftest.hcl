@@ -68,11 +68,6 @@ run "a_www_canonical_host_redirects_the_apex_and_names_the_function_after_the_mo
     condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "parts.push(k + '=' + entry.value);") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "encodeURIComponent")
     error_message = "The canonical redirect must join the query string CloudFront hands over, already percent-encoded, without encoding it again (PLAT-928)."
   }
-
-  assert {
-    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "'cache-control': { value: 'max-age=300' }")
-    error_message = "The canonical redirect must carry a short Cache-Control, because a browser may keep a 301 without one indefinitely and loop after the canonical host changes."
-  }
 }
 
 run "an_apex_canonical_host_redirects_www" {
@@ -87,11 +82,6 @@ run "an_apex_canonical_host_redirects_www" {
   assert {
     condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "if (host === 'www.example.com')")
     error_message = "The apex default must redirect requests arriving at www."
-  }
-
-  assert {
-    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "'cache-control': { value: 'max-age=300' }")
-    error_message = "The www to apex redirect must carry the same short Cache-Control as the other direction."
   }
 }
 
@@ -257,8 +247,8 @@ run "no_redirect_marker_keeps_the_permanent_redirect" {
   }
 
   assert {
-    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "=1'")
-    error_message = "Without a marker the redirect must stay a 301 with an unmarked query."
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "=1'") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "cache-control")
+    error_message = "Without a marker the redirect must stay the same 301, with an unmarked query and no new header."
   }
 }
 

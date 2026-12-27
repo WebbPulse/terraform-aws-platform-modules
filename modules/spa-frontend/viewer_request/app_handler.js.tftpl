@@ -40,8 +40,6 @@ function appHandler(event) {
         location: { value: 'https://${canonical_host_name}' + uri + query },
 %{ if redirect_marker != null ~}
         'cache-control': { value: 'no-store' },
-%{ else ~}
-        'cache-control': { value: 'max-age=300' },
 %{ endif ~}
       },
     };

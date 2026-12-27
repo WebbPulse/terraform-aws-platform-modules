@@ -7,23 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
-## 2.104.0
+## 2.102.0
 
-Targets 2.104.0.
+Targets 2.102.0.
 
-### `spa-frontend`: bound the canonical redirect's caching, and add `redirect_marker`
+### `spa-frontend`: add `redirect_marker` for a canonical host switched on a live site
 
-The canonical-host 301 now sends `Cache-Control: max-age=300` (PLAT-976). It sent none before, so a
-browser could keep it indefinitely and loop once a product switched its canonical host (CAR-189).
+**No plan change** unless the new input is set (PLAT-976). A browser may keep a 301 without a
+`Cache-Control` indefinitely, so after a product switches its canonical host a returning visitor can
+loop between the cached redirect and the new one (CAR-189).
 
-The new optional `viewer_request_function.redirect_marker`, null by default, is for a product that
-has already switched. When set, the redirect answers 302 with `no-store` and appends `<marker>=1`
-to the query, so it lands on a URL that a cached redirect in the other direction does not match.
-
-The CloudFront function code changes in place for every consumer with `viewer_request_function` set
-to a `www` or `apex` canonical host, including where a `staging-access-gate` wraps the handler. With
-the marker unset the status and Location are unchanged. `staging-access-gate` itself does not
-change: it already passes the handler's headers through and sends `no-store` on its own redirects.
+The new optional `viewer_request_function.redirect_marker`, null by default, breaks that loop. When
+set, the canonical redirect answers 302 with `Cache-Control: no-store` and appends `<marker>=1` to
+the query, so it lands on a URL that the old cached redirect does not match. Setting it updates the
+CloudFront function in place, or the `staging-access-gate` function where a gate wraps the handler.
+`staging-access-gate` itself does not change.
 
 ## 2.101.0
 
