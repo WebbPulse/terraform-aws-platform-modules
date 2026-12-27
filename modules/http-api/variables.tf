@@ -351,7 +351,7 @@ variable "access_log_retention_days" {
 }
 
 variable "access_log_format" {
-  description = "Fields of the JSON access log line, field name to $context variable. The stage stores jsonencode() of this map, keys sorted, so two consumers with the same set of fields have byte-identical formats regardless of how they order them. The default identifies the caller without logging an email or a token: jwtSub and jwtSid come from the native JWT authorizer's claims, lambdaSub, lambdaSid and authSource from the shared identity Lambda authorizer (identity_jwt lambda mode and staging-access-gate), and any of them is \"-\" when that authorizer did not run or did not set it."
+  description = "Fields of the JSON access log line, field name to $context variable. The stage stores jsonencode() of this map, keys sorted, so two consumers with the same set of fields have byte-identical formats regardless of how they order them. The default identifies the caller without logging an email or a token: jwtSub and jwtSid come from the native JWT authorizer's claims, lambdaSub, lambdaSid and authSource from the shared identity Lambda authorizer (identity_jwt lambda mode and staging-access-gate), and any of them is \"-\" when that authorizer did not run or did not set it. The request is identified by routeKey, the matched route template such as GET /items/{item_id}, never by the raw path: a path or query string can carry a token, so $context.path is rejected, and HTTP APIs have no query string variable to log."
   type        = map(string)
   default = {
     requestId               = "$context.requestId"
@@ -359,7 +359,6 @@ variable "access_log_format" {
     ip                      = "$context.identity.sourceIp"
     userAgent               = "$context.identity.userAgent"
     httpMethod              = "$context.httpMethod"
-    path                    = "$context.path"
     routeKey                = "$context.routeKey"
     protocol                = "$context.protocol"
     status                  = "$context.status"
@@ -386,6 +385,11 @@ variable "access_log_format" {
   validation {
     condition     = alltrue([for k, v in var.access_log_format : startswith(v, "$context.")])
     error_message = "Every access_log_format value must be a $context.* variable."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.access_log_format : !strcontains(lower(v), "$context.path")])
+    error_message = "access_log_format must not log $context.path: a raw path can carry a token or other secret. Log $context.routeKey, the matched route template, instead."
   }
 }
 
