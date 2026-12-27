@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.97.0
+
+Targets 2.97.0.
+
+### `staging-access-gate`: grant CI readers only the gate parameters their e2e reads
+
+**No plan change** for any existing consumer (PLAT-871). The new `ci_reader_parameters` input,
+`set(string)` defaulting to `["origin_verify", "signing_key"]`, selects what the
+`ReadGateParameters` statement of `ci_reader_policy_statements` grants `ssm:GetParameter` on:
+`origin_verify` is the origin verification value, and `signing_key` is the cookie signing private
+key together with the signing key pair id. The default is the earlier grant, in the same order. An
+empty set or any other value fails validation. A consumer whose e2e never signs gate cookies passes
+`["origin_verify"]` and loses read of the private key; one that signs cookies but never sends the
+origin verification header passes `["signing_key"]`. The `DecryptGateParameters` and
+`ReadGateAuthorizerPackage` statements are unchanged either way. Narrowing it is an in-place update
+of the deploy role's policy.
+
 ## 2.96.0
 
 Targets 2.96.0.
@@ -39,17 +56,9 @@ In-place update of the login Lambda's code only; no other plan change.
 
 ## 2.95.1
 
-Targets 2.95.1.
-
-### `spa-frontend`: clear the default behavior's key group on an existing gated distribution
-
-Fixes 2.95.0 (PLAT-815). With `api_origin` and `access_gate` both set, the default behavior set
-`trusted_key_groups` to `null`, which the AWS provider reads as "leave it": a distribution created
-before 2.95.0 kept its key group on the in-place update, so CloudFront still answered a viewer
-without a session with a bare 403 instead of the gate's login redirect, now that the 403 sign-in page
-is gone. The default behavior now sets an empty list in that shape, which removes the key group.
-**No plan change** for any other consumer: an ungated distribution still sets `null` and a gate
-without `api_origin` keeps its key group.
+`spa-frontend`: an existing gated distribution with `api_origin` drops the default behavior's key
+group, so a viewer without a session gets the gate's login redirect (PLAT-815). No plan change for
+any other consumer.
 
 ## 2.95.0
 

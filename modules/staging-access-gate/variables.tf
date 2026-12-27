@@ -499,3 +499,34 @@ variable "identity_anonymous_path_prefixes" {
     error_message = "Every identity_anonymous_path_prefixes entry must start with a slash."
   }
 }
+
+variable "ci_reader_parameters" {
+  description = <<-EOT
+    Which gate parameters `ci_reader_policy_statements` grants `ssm:GetParameter` on.
+
+    `origin_verify` is the origin verification value, which an e2e suite needs when it sends the
+    origin verification header straight to the API (`E2E_GATE_SSM_PARAMETER` or the shared e2e
+    workflow's `gate-ssm-parameter`). `signing_key` is the cookie signing private key together with
+    the signing key pair id, which a suite needs only when it signs its own gate cookies
+    (`E2E_GATE_SIGNING_KEY_SSM_PARAMETER` or `gate-signing-key-ssm-parameter`).
+
+    The default grants both, unchanged from earlier releases. Name only what the suite reads: a
+    consumer whose e2e never signs gate cookies passes `["origin_verify"]`, and one that only signs
+    cookies passes `["signing_key"]`. The kms:Decrypt and authorizer package statements are emitted
+    either way.
+  EOT
+
+  type     = set(string)
+  default  = ["origin_verify", "signing_key"]
+  nullable = false
+
+  validation {
+    condition     = length(var.ci_reader_parameters) > 0
+    error_message = "ci_reader_parameters must name at least one of origin_verify and signing_key; a reader that needs no gate parameter should not use ci_reader_policy_statements at all."
+  }
+
+  validation {
+    condition     = alltrue([for p in var.ci_reader_parameters : contains(["origin_verify", "signing_key"], p)])
+    error_message = "ci_reader_parameters accepts only origin_verify and signing_key."
+  }
+}

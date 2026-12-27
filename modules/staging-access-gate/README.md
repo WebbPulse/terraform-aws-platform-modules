@@ -62,6 +62,7 @@ set `disable_execute_api_endpoint = true` and `authorization_type = "CUSTOM"` wi
 | `identity_jwt` | Object turning on identity access token verification in the authorizer; see below | `null` |
 | `identity_jwt_route_keys` | Route keys that must present a valid token; empty means the feature is off | `[]` |
 | `identity_anonymous_path_prefixes` | Paths admitted with no gate credential and no token, matched as prefixes; null renders the issuer's `.well-known` subtree when enforcement is on | `null` |
+| `ci_reader_parameters` | Which gate parameters `ci_reader_policy_statements` grants `ssm:GetParameter` on: `origin_verify`, `signing_key` (the private key and its key pair id), or both. Name only what the e2e suite reads. See "Wiring a CI role and `spa-frontend`" | `["origin_verify", "signing_key"]` |
 
 ```hcl
 identity_jwt = {
@@ -116,7 +117,7 @@ not start with `ey`, which is where a JWT header begins.
 | `identity_jwt_enforced` | Whether the authorizer additionally requires an identity access token |
 | `identity_jwt_route_keys` | The route keys it requires a token on, sorted; empty when nothing is enforced |
 | `authorizer_function_arn` | Unqualified ARN of the authorizer Lambda, whose package carries `identity_jwt_config.json` |
-| `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the origin verify and signing key parameters and the authorizer's identity route config: `ssm:GetParameter` on both ARNs, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only, and `lambda:GetFunction` on the unqualified authorizer ARN |
+| `ci_reader_policy_statements` | `github-actions-role` `policy_statements` letting a CI role read the gate parameters `ci_reader_parameters` names and the authorizer's identity route config: `ssm:GetParameter` on the origin verify parameter, the signing key and key pair id parameters, or both, `kms:Decrypt` on the `alias/aws/ssm` key via SSM only, and `lambda:GetFunction` on the unqualified authorizer ARN |
 | `viewer_request_function_arns` | Map of `viewer_request_handlers` key to that key's viewer-request function ARN |
 | `spa_frontend_access_gates` | Map of `viewer_request_handlers` key to a `spa_frontend_access_gate` object carrying that key's function |
 | `spa_frontend_access_gate` | The object `spa-frontend`'s `access_gate` input takes |
@@ -162,6 +163,12 @@ A distribution that already names its login origin keeps it with
 `merge(module.staging_access_gate[0].spa_frontend_access_gate, { login_origin_id = "..." })`,
 since changing the origin id replaces the origin. The KMS grant names the key `alias/aws/ssm`
 resolves to, which encrypts the gate's parameters because they name no key; it is never `*`.
+
+Grant the deploy role only the parameters its e2e suite reads. A suite that sends the origin
+verification header (`E2E_GATE_SSM_PARAMETER`) but never signs its own gate cookies sets
+`ci_reader_parameters = ["origin_verify"]`; one that signs cookies
+(`E2E_GATE_SIGNING_KEY_SSM_PARAMETER`) but never sends the header sets `["signing_key"]`. The
+default grants both.
 
 ## Design
 

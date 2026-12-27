@@ -144,6 +144,76 @@ run "ci_reader_statements_grant_only_the_two_gate_parameters_the_ssm_key_and_the
   }
 }
 
+run "ci_reader_statements_for_origin_verify_only_leave_out_the_signing_key_and_key_pair_id" {
+  command = apply
+
+  variables {
+    ci_reader_parameters = ["origin_verify"]
+  }
+
+  override_resource {
+    target = aws_ssm_parameter.signing_key_pair_id
+    values = {
+      arn = "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-key-pair-id"
+    }
+  }
+
+  assert {
+    condition     = output.ci_reader_policy_statements[0].sid == "ReadGateParameters" && length(output.ci_reader_policy_statements[0].resources) == 1 && output.ci_reader_policy_statements[0].resources[0] == aws_ssm_parameter.origin_verify.arn && !contains(output.ci_reader_policy_statements[0].resources, "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key") && !contains(output.ci_reader_policy_statements[0].resources, aws_ssm_parameter.signing_key_pair_id.arn)
+    error_message = "With ci_reader_parameters = [\"origin_verify\"], ssm:GetParameter must name the origin verification parameter alone: a suite that never signs gate cookies has no use for the signing key or its key pair id."
+  }
+
+  assert {
+    condition     = length(output.ci_reader_policy_statements) == 3 && output.ci_reader_policy_statements[1].sid == "DecryptGateParameters" && output.ci_reader_policy_statements[2].sid == "ReadGateAuthorizerPackage"
+    error_message = "Narrowing the parameters must keep the kms:Decrypt and authorizer package statements, which the origin verification read still needs."
+  }
+}
+
+run "ci_reader_statements_for_signing_key_only_leave_out_origin_verify" {
+  command = apply
+
+  variables {
+    ci_reader_parameters = ["signing_key"]
+  }
+
+  override_resource {
+    target = aws_ssm_parameter.signing_key_pair_id
+    values = {
+      arn = "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-key-pair-id"
+    }
+  }
+
+  assert {
+    condition     = length(output.ci_reader_policy_statements[0].resources) == 2 && toset(output.ci_reader_policy_statements[0].resources) == toset(["arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-private-key", "arn:aws:ssm:us-west-2:123456789012:parameter/example-staging/access-gate/signing-key-pair-id"])
+    error_message = "With ci_reader_parameters = [\"signing_key\"], ssm:GetParameter must name the signing key and signing key pair id parameters and not the origin verification value."
+  }
+
+  assert {
+    condition     = length(output.ci_reader_policy_statements) == 3
+    error_message = "Narrowing the parameters must not add or drop a statement."
+  }
+}
+
+run "ci_reader_parameters_rejects_an_empty_set" {
+  command = plan
+
+  variables {
+    ci_reader_parameters = []
+  }
+
+  expect_failures = [var.ci_reader_parameters]
+}
+
+run "ci_reader_parameters_rejects_an_unknown_parameter" {
+  command = plan
+
+  variables {
+    ci_reader_parameters = ["origin_verify", "signing_key_pair_id"]
+  }
+
+  expect_failures = [var.ci_reader_parameters]
+}
+
 run "spa_frontend_access_gate_carries_every_gate_field_spa_frontend_reads" {
   command = apply
 
