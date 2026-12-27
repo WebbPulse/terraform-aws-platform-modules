@@ -33,11 +33,13 @@ resource "aws_apigatewayv2_route" "identity_jwt" {
   target             = "integrations/${aws_apigatewayv2_integration.this[each.value.integration].id}"
   authorization_type = each.value.authorization_type
 
-  authorizer_id = each.value.lambda_authorizer != null ? aws_apigatewayv2_authorizer.lambda[each.value.lambda_authorizer].id : coalesce(
-    each.value.authorizer_id,
-    var.identity_jwt.authorizer_id,
-    one(aws_apigatewayv2_authorizer.identity_jwt[*].id),
-    one(aws_apigatewayv2_authorizer.identity_lambda[*].id),
+  authorizer_id = each.value.lambda_authorizer != null ? aws_apigatewayv2_authorizer.lambda[each.value.lambda_authorizer].id : (
+    each.value.identity_route ? coalesce(
+      each.value.authorizer_id,
+      var.identity_jwt.authorizer_id,
+      one(aws_apigatewayv2_authorizer.identity_jwt[*].id),
+      one(aws_apigatewayv2_authorizer.identity_lambda[*].id),
+    ) : each.value.authorizer_id
   )
 
   authorization_scopes = each.value.authorization_scopes

@@ -805,6 +805,26 @@ variable "lambda_authorizers" {
   }
 }
 
+variable "stable_identity_jwt_route_addresses" {
+  description = <<-EOT
+    Keep every route that sets require_identity_jwt at aws_apigatewayv2_route.identity_jwt[<key>]
+    even while identity_jwt is null, so setting identity_jwt later updates those routes in place
+    instead of destroying them at aws_apigatewayv2_route.this[<key>] and creating them again.
+
+    This changes addresses only. While identity_jwt is null the routes keep exactly the
+    authorization they have without this input: CUSTOM behind authorizer_id where it is set, NONE
+    where it is not, or whatever the routes entry itself selects.
+
+    False, the default, changes nothing. An API that already has marked routes while identity_jwt
+    is null must add one moved block per marked key to its root module in the same apply that sets
+    this to true, or those routes are replaced once. The README shows the block.
+  EOT
+
+  type     = bool
+  default  = false
+  nullable = false
+}
+
 variable "identity_jwt_depends_on" {
   description = <<-EOT
     What must already exist and already answer before the JWT authorizer is created. Pass scalar

@@ -118,6 +118,56 @@ the staging wiring is unchanged.
 `lambda_invoke_arn`. `result_ttl_seconds` defaults to 0, the uncached path, and caching needs
 `identity_sources`.
 
+## Switching `identity_jwt` on without replacing routes
+
+By default a `require_identity_jwt` route lives at `aws_apigatewayv2_route.this[<key>]` while
+`identity_jwt` is null and at `aws_apigatewayv2_route.identity_jwt[<key>]` once it is set, so the
+switch destroys and recreates it. The destroys run first: if the authorizer then fails to create, for
+example because the issuer's discovery URL is not live yet, the protected routes stay deleted.
+
+Set `stable_identity_jwt_route_addresses = true` in every environment and add one `moved` block per
+marked route key to the root module that calls this one:
+
+```hcl
+module "http_api" {
+  source = "..."
+
+  stable_identity_jwt_route_addresses = true
+
+  routes = {
+    "GET /api/auth/me"     = { integration = "identity", require_identity_jwt = true }
+    "ANY /api/v1/{proxy+}" = { integration = "api", require_identity_jwt = true }
+  }
+}
+
+moved {
+  from = module.http_api.aws_apigatewayv2_route.this["GET /api/auth/me"]
+  to   = module.http_api.aws_apigatewayv2_route.identity_jwt["GET /api/auth/me"]
+}
+
+moved {
+  from = module.http_api.aws_apigatewayv2_route.this["ANY /api/v1/{proxy+}"]
+  to   = module.http_api.aws_apigatewayv2_route.identity_jwt["ANY /api/v1/{proxy+}"]
+}
+```
+
+That apply only moves state: the routes keep the authorization they had, the access gate's `CUSTOM`
+authorizer or `NONE`. The same blocks are valid whether or not `identity_jwt` is set, so staging and
+production can share one configuration. Setting `identity_jwt` afterwards creates the authorizer, then
+updates the routes in place. If the authorizer fails to create, the routes stay up with their previous
+authorization, which is `NONE` on an API with no `authorizer_id`.
+
+Setting `identity_jwt` back to null also keeps the route addresses, but Terraform then deletes the
+authorizer before it updates the routes that used it. Treat that as a change to rehearse: API Gateway
+may refuse the delete while a route still names the authorizer, and on an API with no `authorizer_id`
+the routes end at `NONE`.
+
+Without the input, the blocks fail with `Moved object still exists` wherever `identity_jwt` is null.
+Without the blocks, turning the input on replaces the marked routes of an existing API once. A new
+API needs no blocks. A route that selects `authorizer = "identity_jwt"` without
+`require_identity_jwt` is not covered, because that selection is only valid while `identity_jwt` is
+set.
+
 ## Moving routes onto a new integration
 
 One apply can move routes from one integration to another and remove the old one, for example
@@ -187,6 +237,7 @@ module "github_actions_role" {
 | `tags` | Tags on the API, stage, log group and custom domain | `{}` |
 | `identity_jwt` | Turns on gateway enforcement of the identity module's access tokens, `mode` picking the native or the Lambda authorizer | `null` |
 | `lambda_authorizers` | Named REQUEST authorizers a route selects with its `authorizer` field, optionally cached; `identity = true` runs the identity function | `{}` |
+| `stable_identity_jwt_route_addresses` | Keeps `require_identity_jwt` routes at `aws_apigatewayv2_route.identity_jwt[<key>]` while `identity_jwt` is null, so setting it later updates them in place. An existing API needs a `moved` block per marked key | `false` |
 | `identity_jwt_depends_on` | Scalar attributes, such as a `lambda-api` module's `alias_arn` and `version`, that must already answer before the JWT authorizer is created. Whole module or resource values are refused | `[]` |
 
 Object shapes:
@@ -330,15 +381,18 @@ identity_jwt = object({
 - A route whose effective type is `NONE` or `AWS_IAM` never carries an authorizer id. Attaching one
   anyway leaves a perpetual in-place `authorizer_id` diff on every later plan.
 - Marking a route `require_identity_jwt` under `identity_jwt` moves it between two route resources,
-  so the plan says replaced, not updated in place. Mark routes in the same apply that first sets
-  `identity_jwt`.
+  so the plan says replaced, not updated in place. The destroys run first, so if the authorizer
+  then fails to create, the protected routes stay deleted. Set
+  `stable_identity_jwt_route_addresses` first, as shown under
+  [Switching `identity_jwt` on without replacing routes](#switching-identity_jwt-on-without-replacing-routes).
 - `identity_jwt` with no route setting `require_identity_jwt` fails a precondition: the authorizer
   would attach to nothing.
 - A `route_settings` key naming no route is rejected at plan time. API Gateway would accept it and
   apply it to nothing.
 - The stage waits on the open routes, so a new route and its `route_settings` entry can land in one
   apply. A route behind the identity JWT authorizer cannot be ordered that way (its authorizer
-  already waits on the stage); give it its settings in a later apply.
+  already waits on the stage); give it its settings in a later apply. The same holds for every
+  marked route under `stable_identity_jwt_route_addresses`, even while `identity_jwt` is null.
 - The AWS provider writes an omitted per-route `throttling_burst_limit` or `throttling_rate_limit`
   as 0, which throttles that route shut with 429s while the plan looks harmless. The module fills
   an omitted field from the stage value instead; an explicit 0 is still written and still blocks.

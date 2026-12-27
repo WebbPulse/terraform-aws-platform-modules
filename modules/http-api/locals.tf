@@ -120,17 +120,18 @@ locals {
       require_identity_jwt = coalesce(r.require_identity_jwt, false)
       lambda_authorizer    = contains(keys(var.lambda_authorizers), coalesce(r.authorizer, "NONE")) ? r.authorizer : null
       identity_route       = local.identity_jwt_enabled && (coalesce(r.require_identity_jwt, false) || r.authorizer == "identity_jwt")
+      identity_address     = var.stable_identity_jwt_route_addresses && coalesce(r.require_identity_jwt, false)
     }
   }
 
   identity_jwt_protected_routes = {
     for k, r in local.resolved_routes : k => r
-    if r.identity_route
+    if r.identity_route || r.identity_address
   }
 
   resolved_open_routes = {
     for k, r in local.resolved_routes : k => r
-    if !r.identity_route
+    if !r.identity_route && !r.identity_address
   }
 
   identity_authorizer_route_keys = sort([

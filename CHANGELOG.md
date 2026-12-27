@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.106.0
+
+Targets 2.106.0.
+
+### `http-api`: switch `identity_jwt` on without replacing the protected routes
+
+**No plan change** for an existing consumer (PLAT-989). Setting `identity_jwt` moved every
+`require_identity_jwt` route from `aws_apigatewayv2_route.this` to
+`aws_apigatewayv2_route.identity_jwt`, so Terraform destroyed the protected routes before it created
+the authorizer, and a failed authorizer left them deleted. The new
+`stable_identity_jwt_route_addresses` input, `bool` defaulting to `false`, keeps those routes at
+`aws_apigatewayv2_route.identity_jwt` while `identity_jwt` is null, with the authorization they
+already have, so the later switch is an in-place update.
+
+An existing API that opts in adds one root `moved` block per marked route key in the same apply; the
+module README shows it. Without the blocks, opting in replaces those routes once.
+
 ## 2.105.0
 
 Targets 2.105.0.
@@ -57,21 +74,9 @@ this release before rotating a leaked value.
 
 ## 2.103.0
 
-Targets 2.103.0.
-
-### `http-api`: log the matched route template, never the raw path
-
-**Plan change** for every consumer on the default format, and a **required edit** for a consumer whose
-own format logs `$context.path` (PLAT-956). A path can carry a token, so the default
-`access_log_format` no longer has the `path` field. `routeKey`, already in the default, identifies the
-request by its route template, such as `GET /items/{item_id}`. The default now renders 21 fields, and
-none of them carries the query string.
-
-On the default format, expect one in-place update of `aws_apigatewayv2_stage.default` that removes
-`"path":"$context.path"` from the access log format. A custom `access_log_format` with `$context.path`
-now fails validation until that field is dropped; Portfolio, Watchlamp, Waxtrail and Spanwake set one
-today. The shared e2e checks do not judge the `path` field, but their failure messages print it and
-will show it blank.
+`http-api`: the default `access_log_format` drops the raw `path` field and identifies the request by
+`routeKey` (PLAT-956). Plan change for every consumer on the default format; a custom format with
+`$context.path` now fails validation until that field is dropped.
 
 ## 2.102.0
 
