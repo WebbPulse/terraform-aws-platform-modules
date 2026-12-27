@@ -40,8 +40,8 @@ run "default_format_explains_an_authorizer_denial" {
   }
 
   assert {
-    condition     = length(jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)) == 22
-    error_message = "The default access log format should render 22 fields; an existing field was dropped."
+    condition     = length(jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)) == 21
+    error_message = "The default access log format should render 21 fields; an existing field was dropped."
   }
 }
 
@@ -77,6 +77,38 @@ run "default_format_identifies_the_caller" {
     condition     = alltrue([for v in values(jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)) : !strcontains(lower(v), "email") && !strcontains(lower(v), "token") && !strcontains(lower(v), "header")])
     error_message = "The default access log format must never log an email, a token or a request header."
   }
+}
+
+run "default_format_logs_the_route_template_not_the_raw_url" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)["routeKey"] == "$context.routeKey"
+    error_message = "The default access log format must identify the request by $context.routeKey."
+  }
+
+  assert {
+    condition     = !contains(keys(jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)), "path")
+    error_message = "The default access log format must not have a path field."
+  }
+
+  assert {
+    condition     = alltrue([for v in values(jsondecode(one(aws_apigatewayv2_stage.default.access_log_settings).format)) : !strcontains(lower(v), "path") && !strcontains(lower(v), "query")])
+    error_message = "The default access log format must log neither the raw path nor the query string, either of which can carry a token."
+  }
+}
+
+run "rejects_a_format_that_logs_the_raw_path" {
+  command = plan
+
+  variables {
+    access_log_format = {
+      requestId = "$context.requestId"
+      path      = "$context.path"
+    }
+  }
+
+  expect_failures = [var.access_log_format]
 }
 
 run "a_caller_can_still_override_the_whole_format" {

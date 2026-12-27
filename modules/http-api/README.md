@@ -174,7 +174,7 @@ module "github_actions_role" {
 | `detailed_metrics_enabled` | Per-route CloudWatch metrics for the whole stage | `false` |
 | `access_log_group_name` | Access log group name, null for `/aws/apigateway/<name>` | `null` |
 | `access_log_retention_days` | Access log retention in days, 0 keeps logs forever | `14` |
-| `access_log_format` | Field name to `$context` variable, stored as `jsonencode()` with sorted keys | 22 fields including the caller's subject, session id and auth source, see `variables.tf` |
+| `access_log_format` | Field name to `$context` variable, stored as `jsonencode()` with sorted keys | 21 fields including the matched `routeKey` and the caller's subject, session id and auth source, never the raw path or query string, see `variables.tf`; `$context.path` is rejected |
 | `lambda_permission_statement_id` | Base `statement_id` of the invoke permissions | `"AllowHttpApiInvoke"` |
 | `disable_execute_api_endpoint` | Turn off the execute-api hostname; requires `domain_name` | `false` |
 | `authorizer_id` | Authorizer applied to every route as `CUSTOM`, null makes every route `NONE` | `null` |

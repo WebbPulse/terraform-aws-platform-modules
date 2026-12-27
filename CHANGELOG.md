@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.103.0
+
+Targets 2.103.0.
+
+### `http-api`: log the matched route template, never the raw path
+
+**Plan change** for every consumer on the default format, and a **required edit** for a consumer whose
+own format logs `$context.path` (PLAT-956). A path can carry a token, so the default
+`access_log_format` no longer has the `path` field. `routeKey`, already in the default, identifies the
+request by its route template, such as `GET /items/{item_id}`. The default now renders 21 fields, and
+none of them carries the query string.
+
+On the default format, expect one in-place update of `aws_apigatewayv2_stage.default` that removes
+`"path":"$context.path"` from the access log format. A custom `access_log_format` with `$context.path`
+now fails validation until that field is dropped; Portfolio, Watchlamp, Waxtrail and Spanwake set one
+today. The shared e2e checks do not judge the `path` field, but their failure messages print it and
+will show it blank.
+
 ## 2.102.0
 
 Targets 2.102.0.
@@ -41,22 +59,8 @@ environment; with the default empty list its behavior is unchanged.
 
 ## 2.99.0
 
-Targets 2.99.0.
-
-### `lambda-function`: grant log write by default
-
-**Plan change** for a consumer that leaves `enable_log_write` unset (PLAT-951). It now defaults to
-`true`, so the execution role gets the `runtime-baseline` inline policy with
-`logs:CreateLogStream` and `logs:PutLogEvents` on the function's own log group. With the old
-default the function ran without errors while its logs were silently lost.
-
-Expect one `aws_iam_role_policy.runtime_baseline` to be added, or a `WriteOwnLogs` statement added
-to it where another baseline input already creates it. The function itself does not change. A
-consumer that already passes `true` sees no change. A consumer that writes the same grant by hand
-can delete it in a later apply, or pass `enable_log_write = false` to keep its own.
-
-`lambda-api`, `http-api`, `ses-forwarder` and `staging-access-gate` already grant log write to every
-function they create, and `status-page` passes `true`, so none of them changes.
+`lambda-function`: `enable_log_write` defaults to `true`, so a consumer that leaves it unset gains log
+write on the function's own log group (PLAT-951). A consumer that sets it sees no change.
 
 ## 2.98.0
 
