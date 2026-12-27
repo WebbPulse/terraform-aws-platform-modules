@@ -390,6 +390,14 @@ module "frontend" {
   redirects `www.<domain>` to `<domain>`, `"www"` redirects the other way, and `"none"` writes no
   redirect at all and leaves only the rewrite. `domain` is the registrable domain with no `www.`
   prefix either way; the module refuses one, because `canonical_host` is what picks the side.
+- **The canonical host redirect is cached for five minutes.** The 301 sends
+  `Cache-Control: max-age=300`, because a browser may keep a 301 without one indefinitely.
+- **Set `redirect_marker` when switching `canonical_host` on a live site.** A returning browser may
+  still hold the old redirect in the other direction and loop between the two hosts. With
+  `redirect_marker = "from_www"` the redirect becomes a 302 with `Cache-Control: no-store` and
+  appends `from_www=1` to the query, so it lands on a URL the old redirect does not match. The
+  application can strip the parameter. It cannot help a browser that has both directions cached,
+  since that browser never sends the request.
 - **`/.well-known/` is never rewritten.** The function returns any path under `/.well-known/`
   unchanged, so an extensionless document such as `/.well-known/apple-app-site-association` is
   served from S3 instead of falling into the SPA shell. Apple fetches that file without following

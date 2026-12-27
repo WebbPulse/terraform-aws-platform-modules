@@ -21,13 +21,16 @@ const RAW_QUERYSTRING = {
  * Renders spa-frontend's app_handler.js.tftpl the way Terraform would for a www
  * canonical host with no prerendered paths, and loads its appHandler.
  *
+ * @param marker - The redirect_marker to render with, or null for the default redirect.
  * @returns The rendered appHandler function.
  */
-function loadAppHandler() {
+function loadAppHandler(marker = null) {
   const file = path.join(__dirname, '..', '..', 'spa-frontend', 'viewer_request', 'app_handler.js.tftpl');
   const source = fs
     .readFileSync(file, 'utf8')
     .replace(/%\{ if prerendered_paths == null ~\}\n([\s\S]*?)%\{ else ~\}\n[\s\S]*?%\{ endif ~\}\n/, '$1')
+    .replace(/%\{ if redirect_marker != null ~\}\n([^%]*)(?:%\{ else ~\}\n([^%]*))?%\{ endif ~\}\n/g, (block, marked, unmarked = '') => (marker === null ? unmarked : marked))
+    .replace(/\$\{redirect_marker\}/g, marker)
     .replace(/\$\{redirect_description\}/g, 'Apex to www 301 redirect.')
     .replace(/\$\{redirect_from_host\}/g, 'example.com')
     .replace(/\$\{canonical_host_name\}/g, 'www.example.com');
@@ -82,6 +85,7 @@ async function run(gate, ev) {
   r = appHandler(apex('/extension/auth', RAW_QUERYSTRING));
   assert.strictEqual(r.statusCode, 301);
   assert.strictEqual(r.headers.location.value, 'https://www.example.com/extension/auth?' + RAW_QUERY, 'the canonical redirect keeps an encoded query byte for byte');
+  assert.strictEqual(r.headers['cache-control'].value, 'max-age=300', 'a browser forgets the canonical redirect within minutes');
 
   r = appHandler(apex('/x', { u: { value: 'a%3Ab' } }));
   assert.strictEqual(r.headers.location.value, 'https://www.example.com/x?u=a%3Ab', 'an encoded colon is not encoded again');
@@ -102,6 +106,22 @@ async function run(gate, ev) {
   www.request.headers.host.value = 'www.example.com';
   r = appHandler(www);
   assert.strictEqual(r.uri, '/about/index.html', 'the canonical host is served, not redirected');
+
+  const markedHandler = loadAppHandler('from_apex');
+  for (const [querystring, query] of [
+    [{}, '?from_apex=1'],
+    [{ u: { value: 'x' } }, '?u=x&from_apex=1'],
+    [RAW_QUERYSTRING, '?' + RAW_QUERY + '&from_apex=1'],
+  ]) {
+    r = markedHandler(apex('/about', querystring));
+    assert.strictEqual(r.statusCode, 302, 'a marked redirect is temporary');
+    assert.strictEqual(r.headers['cache-control'].value, 'no-store', 'a marked redirect is never cached');
+    assert.strictEqual(r.headers.location.value, 'https://www.example.com/about' + query, 'the marker follows the untouched query');
+  }
+  const landed = apex('/about', { from_apex: { value: '1' } });
+  landed.request.headers.host.value = 'www.example.com';
+  r = markedHandler(landed);
+  assert.strictEqual(r.uri, '/about/index.html', 'the canonical host serves a marked URL without redirecting again');
   console.log('query encoding tests passed');
 }
 

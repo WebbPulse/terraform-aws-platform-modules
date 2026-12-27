@@ -67,6 +67,7 @@ async function gateTests(gate, ev) {
   assert.strictEqual(responses['page redirect to login'].statusCode, 302);
   assert.strictEqual(responses['api 401'].statusCode, 401);
   assert.strictEqual(responses['app handler redirect'].statusCode, 301);
+  assert.strictEqual(responses['app handler redirect'].headers['cache-control'].value, 'max-age=300', 'the gate keeps the handler redirect cache lifetime');
   for (const [label, r] of Object.entries(responses)) {
     const d = assertHeaderSet((name) => r.headers[name] && r.headers[name].value, `gate ${label}`);
     assert.deepStrictEqual(Object.keys(d).sort(), ['base-uri', 'default-src', 'form-action', 'frame-ancestors'], `gate ${label}: nothing is allowed to load`);
