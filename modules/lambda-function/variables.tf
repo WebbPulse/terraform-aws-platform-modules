@@ -764,9 +764,9 @@ variable "events_path" {
 }
 
 variable "enable_log_write" {
-  description = "Grant logs:CreateLogStream and logs:PutLogEvents on this function's own log group in the runtime baseline inline policy. Off by default, so an existing caller sees no plan change; turn it on in place of a hand written WriteOwnLogs statement."
+  description = "Grant logs:CreateLogStream and logs:PutLogEvents on this function's own log group in the runtime baseline inline policy. On by default, because without it the function runs and its logs are silently lost. Set it to false only when another policy on the role grants the same actions."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "enable_xray" {

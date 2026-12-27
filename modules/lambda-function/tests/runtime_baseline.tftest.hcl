@@ -20,12 +20,46 @@ provider "aws" {
   skip_region_validation      = true
 }
 
-run "no_runtime_baseline_policy_by_default" {
+run "log_write_is_granted_by_default" {
   command = plan
+
+  override_resource {
+    target          = aws_cloudwatch_log_group.this
+    override_during = plan
+    values = {
+      arn = "arn:aws:logs:us-west-2:123456789012:log-group:/aws/lambda/example-staging-api"
+    }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.runtime_baseline) == 1
+    error_message = "A caller that sets none of the runtime baseline inputs must still get the policy, or its function runs and its logs are silently lost."
+  }
+
+  assert {
+    condition     = length(data.aws_iam_policy_document.runtime_baseline[0].statement) == 1
+    error_message = "The default runtime baseline must grant log write and nothing else."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in data.aws_iam_policy_document.runtime_baseline[0].statement :
+      statement.sid == "WriteOwnLogs" && toset(statement.actions) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && toset(statement.resources) == toset(["arn:aws:logs:us-west-2:123456789012:log-group:/aws/lambda/example-staging-api:*"])
+    ])
+    error_message = "The default must grant exactly logs:CreateLogStream and logs:PutLogEvents on this function's own log group."
+  }
+}
+
+run "log_write_can_be_turned_off" {
+  command = plan
+
+  variables {
+    enable_log_write = false
+  }
 
   assert {
     condition     = length(aws_iam_role_policy.runtime_baseline) == 0
-    error_message = "The runtime baseline must be opt-in: an existing caller that sets none of its inputs must see no new inline policy in its plan."
+    error_message = "With enable_log_write false and no other runtime baseline input, no inline policy may be created."
   }
 
   assert {
@@ -50,8 +84,8 @@ run "secret_xray_and_kms_inputs_build_one_policy" {
   }
 
   assert {
-    condition     = length(data.aws_iam_policy_document.runtime_baseline[0].statement) == 3
-    error_message = "X-Ray, the app secret and the KMS key must each add one statement, and nothing else may be granted."
+    condition     = length(data.aws_iam_policy_document.runtime_baseline[0].statement) == 4
+    error_message = "X-Ray, the app secret and the KMS key must each add one statement to the default log write, and nothing else may be granted."
   }
 
   assert {
@@ -79,19 +113,6 @@ run "secret_xray_and_kms_inputs_build_one_policy" {
       ])
     ])
     error_message = "kms_key_arns must grant kms:Decrypt, conditioned on kms:ViaService when kms_via_services is set."
-  }
-}
-
-run "log_write_alone_creates_the_policy" {
-  command = plan
-
-  variables {
-    enable_log_write = true
-  }
-
-  assert {
-    condition     = length(aws_iam_role_policy.runtime_baseline) == 1
-    error_message = "enable_log_write alone must create the runtime baseline policy."
   }
 }
 

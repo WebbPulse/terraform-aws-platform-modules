@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.99.0
+
+Targets 2.99.0.
+
+### `lambda-function`: grant log write by default
+
+**Plan change** for a consumer that leaves `enable_log_write` unset (PLAT-951). It now defaults to
+`true`, so the execution role gets the `runtime-baseline` inline policy with
+`logs:CreateLogStream` and `logs:PutLogEvents` on the function's own log group. With the old
+default the function ran without errors while its logs were silently lost.
+
+Expect one `aws_iam_role_policy.runtime_baseline` to be added, or a `WriteOwnLogs` statement added
+to it where another baseline input already creates it. The function itself does not change. A
+consumer that already passes `true` sees no change. A consumer that writes the same grant by hand
+can delete it in a later apply, or pass `enable_log_write = false` to keep its own.
+
+`lambda-api`, `http-api`, `ses-forwarder` and `staging-access-gate` already grant log write to every
+function they create, and `status-page` passes `true`, so none of them changes.
+
 ## 2.98.0
 
 Targets 2.98.0.
@@ -43,20 +62,9 @@ Give such a route its settings in a later apply.
 
 ## 2.97.0
 
-Targets 2.97.0.
-
-### `staging-access-gate`: grant CI readers only the gate parameters their e2e reads
-
-**No plan change** for any existing consumer (PLAT-871). The new `ci_reader_parameters` input,
-`set(string)` defaulting to `["origin_verify", "signing_key"]`, selects what the
-`ReadGateParameters` statement of `ci_reader_policy_statements` grants `ssm:GetParameter` on:
-`origin_verify` is the origin verification value, and `signing_key` is the cookie signing private
-key together with the signing key pair id. The default is the earlier grant, in the same order. An
-empty set or any other value fails validation. A consumer whose e2e never signs gate cookies passes
-`["origin_verify"]` and loses read of the private key; one that signs cookies but never sends the
-origin verification header passes `["signing_key"]`. The `DecryptGateParameters` and
-`ReadGateAuthorizerPackage` statements are unchanged either way. Narrowing it is an in-place update
-of the deploy role's policy.
+`staging-access-gate`: `ci_reader_parameters` selects which gate parameters CI readers may read, so
+an e2e that never signs cookies can drop the signing private key (PLAT-871). No plan change for any
+existing consumer.
 
 ## 2.96.0
 
