@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.96.0
+
+Targets 2.96.0.
+
+### `github-actions-role`: grant `lambda:InvokeFunction` on exactly one alias
+
+**No plan change** for any existing consumer (PLAT-870). The new `lambda_invoke_aliases` input,
+`list(object({ function_arn = string, alias = string }))` defaulting to `[]`, grants
+`lambda:InvokeFunction` on `<function_arn>:<alias>` for each entry (sid `LambdaAliasInvoke`), in a
+managed policy named `<role_name>-lambda-invoke-aliases`. Unlike `lambda_zip_deploy`'s
+`invoke_function_arns`, it never widens the grant to `<function_arn>:*`, so a post deploy smoke
+invoke can call the alias it just moved without the role reaching `$LATEST`, another version or
+another alias. `function_arn` must be an unqualified function ARN with no wildcard, and `alias` a
+Lambda alias name that is not all digits; `*`, `$LATEST`, a version number and duplicate entries
+fail validation. From `lambda-api`, pass `module.lambda_api.function_arn` and
+`module.lambda_api.alias_name`. Adopting it in place of a hand-written `policy_statements` grant
+adds one managed policy and attachment and shrinks the inline policy.
+
 ## 2.95.2
 
 Targets 2.95.2.
@@ -35,31 +53,9 @@ without `api_origin` keeps its key group.
 
 ## 2.95.0
 
-Targets 2.95.0.
-
-### `spa-frontend`, `staging-access-gate`: let the API's 403 through on a gated `api_origin` distribution
-
-**No plan change** for any consumer without `api_origin` (PLAT-801). In 2.93.0 a gated distribution
-with `api_origin` kept the gate's distribution-wide 403 custom error response, so the API's own 403
-came back as the HTML sign-in page. Dropping that page alone was not enough: CloudFront verifies the
-signed cookie before the viewer-request function runs, so a deep link without a session would get a
-raw CloudFront 403 instead of a login redirect.
-
-With `api_origin` and `access_gate` both set, the distribution now renders no custom error response
-at all, and its default behavior drops `trusted_key_groups` and relies on the gate function. The new
-`access_gate.signed_path_patterns` (required in that shape, refused otherwise) lists the non-HTML
-objects the site serves, such as `/assets/*`; each becomes an ordered behavior, after every other,
-with `trusted_key_groups` and no function. The module-built response headers policy adds
-`X-Robots-Tag: noindex, nofollow`, and `sign_spa_shell` and a caller-owned
-`response_headers_policy_id` are refused in that shape.
-
-The gate needs the new `unsigned_document_routes = true` for it, which spa-frontend requires and
-reads from `spa_frontend_access_gate`. Its function then refuses a session whose
-`CloudFront-Key-Pair-Id` is not the public key from the same apply, so a rotated key sends the
-viewer to login; answers 403 to every path that contains a percent-encoding or is not an extensionless route or an
-`.html` page, checked again after the application handler rewrites it, so an unverified cookie only ever reaches documents; and sends the login return path only when
-it is a same-origin relative path, otherwise `/`. Left false, the default, the function renders byte
-for byte as before. Staging gates only; SEC signed off on the design.
+`spa-frontend`, `staging-access-gate`: a gated distribution with `api_origin` lets the API's own 403
+through instead of the sign-in page, with signed paths in `access_gate.signed_path_patterns` and
+the gate's new `unsigned_document_routes` (PLAT-801). No plan change without `api_origin`.
 
 ## 2.94.0
 
