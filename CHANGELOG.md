@@ -7,6 +7,23 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.104.0
+
+Targets 2.104.0.
+
+### `staging-access-gate`: raising `origin_verify_version` recycles the authorizer
+
+**Plan change** for every consumer (PLAT-994). The authorizer Lambda caches the origin verify value
+for the life of an execution environment, and a rotation changed only the SSM parameter, so warm
+authorizers kept accepting the old value. The function's environment now carries
+`ORIGIN_VERIFY_VERSION`, the number and never the value, and the function is updated only after the
+parameter is written. Raising `origin_verify_version` therefore plans an in-place update of both, and
+Lambda replaces the environments that hold the old value.
+
+On upgrade, expect one in-place update of the authorizer function: the new variable and a docstring
+change in its package. The parameter is not rewritten until `origin_verify_version` is raised. Take
+this release before rotating a leaked value.
+
 ## 2.103.0
 
 Targets 2.103.0.
@@ -43,19 +60,8 @@ CloudFront function in place, or the `staging-access-gate` function where a gate
 
 ## 2.101.0
 
-Targets 2.101.0.
-
-### `ses-forwarder`: keep store-only test inboxes out of forwarding
-
-**No plan change beyond the function** for an existing consumer (PLAT-957). The new
-`store_only_addresses` input, `list(string)` defaulting to `[]`, reaches the handler as
-`STORE_ONLY_ADDRESSES`. A recipient on it, compared lowercased and without a plus tag, is removed
-before routing, so the routing default can never forward it: a message only to store-only addresses
-logs `forward_store_only` and sends nothing, and one that also names a routed recipient is
-forwarded for that recipient alone. The list is Terraform-managed, unlike the hand-edited routing
-document, which is what product staging e2e inboxes that receive live invite tokens need. The
-handler source changes, so every consumer sees an in-place update of the function's code and
-environment; with the default empty list its behavior is unchanged.
+`ses-forwarder`: `store_only_addresses` keeps the listed recipients out of forwarding (PLAT-957). The
+function's code and environment change in place; with the default empty list its behavior does not.
 
 ## 2.99.0
 

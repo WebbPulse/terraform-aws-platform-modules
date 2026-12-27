@@ -8,6 +8,7 @@ const hostScope = require('./host_scope.js');
 const multiDistribution = require('./multi_distribution.js');
 const unsignedDocuments = require('./unsigned_documents.js');
 const queryEncoding = require('./query_encoding.js');
+const originVerifyRotation = require('./origin_verify_rotation.js');
 
 /** Encodes a buffer in CloudFront's URL-safe base64 alphabet. */
 function cfsafe(b){return b.toString('base64').replace(/\+/g,'-').replace(/=/g,'_').replace(/\//g,'~');}
@@ -263,6 +264,7 @@ function ev(uri, opts={}) {
 
   await collision.authorizerTests(auth, gateCookies, signPolicy);
   await hostScope.authorizerTests(loadAuthorizer, signPolicy, gateCookies, areq, apub);
+  await originVerifyRotation();
   console.log('authorizer tests passed');
 
   await require('./identity_jwt.js')({

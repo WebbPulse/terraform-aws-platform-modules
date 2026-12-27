@@ -227,7 +227,7 @@ variable "origin_verify_header_name" {
 }
 
 variable "origin_verify_version" {
-  description = "Version of the origin verification value in SSM. The value is generated ephemerally and written write-only, so Terraform state never holds it; it is written on the first apply and again each time this number changes. Raise it to rotate the value, then redeploy anything that reads the parameter at startup."
+  description = "Version of the origin verification value in SSM. The value is generated ephemerally and written write-only, so Terraform state never holds it; it is written on the first apply and again each time this number changes. Raise it to rotate the value: the same apply then updates the authorizer Lambda, whose environment carries this number, so no warm authorizer keeps accepting the old value. Redeploy anything else that reads the parameter at startup."
   type        = number
   default     = 1
   nullable    = false
