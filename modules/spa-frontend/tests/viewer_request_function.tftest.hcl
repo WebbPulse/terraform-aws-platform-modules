@@ -63,6 +63,11 @@ run "a_www_canonical_host_redirects_the_apex_and_names_the_function_after_the_mo
     condition     = strcontains(output.viewer_request_handler_js, "function appHandler(event)")
     error_message = "viewer_request_handler_js must expose the appHandler for a gate to wrap."
   }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "parts.push(k + '=' + entry.value);") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "encodeURIComponent")
+    error_message = "The canonical redirect must join the query string CloudFront hands over, already percent-encoded, without encoding it again (PLAT-928)."
+  }
 }
 
 run "an_apex_canonical_host_redirects_www" {

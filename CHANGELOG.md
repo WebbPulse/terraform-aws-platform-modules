@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.98.0
+
+Targets 2.98.0.
+
+### `spa-frontend`, `staging-access-gate`: pass the query string through without encoding it again
+
+CloudFront Functions hand over `request.querystring` keys and values still percent-encoded, as the
+viewer sent them. `spa-frontend`'s canonical-host 301 and the gate's login return path both ran
+`encodeURIComponent` on them again, so `%3A` arrived as `%253A`, which broke the CarModPicker
+extension's sign-in through the apex redirect (PLAT-928, CAR-171). Both now join the keys and values
+verbatim; the gate's `next` is still encoded once, as a whole, into the login URL.
+
+The CloudFront function code changes for every consumer with `viewer_request_function` set to a
+`www` or `apex` canonical host, and for every `staging-access-gate` function; nothing else in the plan
+changes. Every existing check stays: the unsigned gate's `safeNext` still sends a `next` holding a
+raw `//` or `\` anywhere, query string included, to the site root, and the login Lambda still applies
+its own `safeNext`. An encoded `%2F%2F` keeps its deep link, because it is never decoded before the
+browser follows the same-origin return path.
+
 ## 2.97.1
 
 Targets 2.97.1.
@@ -41,21 +60,8 @@ of the deploy role's policy.
 
 ## 2.96.0
 
-Targets 2.96.0.
-
-### `github-actions-role`: grant `lambda:InvokeFunction` on exactly one alias
-
-**No plan change** for any existing consumer (PLAT-870). The new `lambda_invoke_aliases` input,
-`list(object({ function_arn = string, alias = string }))` defaulting to `[]`, grants
-`lambda:InvokeFunction` on `<function_arn>:<alias>` for each entry (sid `LambdaAliasInvoke`), in a
-managed policy named `<role_name>-lambda-invoke-aliases`. Unlike `lambda_zip_deploy`'s
-`invoke_function_arns`, it never widens the grant to `<function_arn>:*`, so a post deploy smoke
-invoke can call the alias it just moved without the role reaching `$LATEST`, another version or
-another alias. `function_arn` must be an unqualified function ARN with no wildcard, and `alias` a
-Lambda alias name that is not all digits; `*`, `$LATEST`, a version number and duplicate entries
-fail validation. From `lambda-api`, pass `module.lambda_api.function_arn` and
-`module.lambda_api.alias_name`. Adopting it in place of a hand-written `policy_statements` grant
-adds one managed policy and attachment and shrinks the inline policy.
+`github-actions-role`: `lambda_invoke_aliases` grants `lambda:InvokeFunction` on exactly one alias per
+entry, never `<function_arn>:*` (PLAT-870). No plan change for any existing consumer.
 
 ## 2.95.2
 
