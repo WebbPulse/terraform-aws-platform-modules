@@ -39,7 +39,7 @@ output "default_integration_id" {
 }
 
 output "route_ids" {
-  description = "Route ids keyed by route key, $default included. Both route resources are merged here, so a route's presence in this map does not change when it gains or loses require_identity_jwt."
+  description = "Route ids keyed by route key, $default included. Both route resources are merged here, so a route's presence in this map does not change when it gains or loses require_identity_jwt or when stable_identity_jwt_route_addresses changes its address."
   value = merge(
     { for k, r in aws_apigatewayv2_route.this : k => r.id },
     { for k, r in aws_apigatewayv2_route.identity_jwt : k => r.id },
