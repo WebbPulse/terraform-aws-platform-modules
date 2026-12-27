@@ -107,11 +107,16 @@ data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
 
 locals {
+  ci_reader_parameter_arns = concat(
+    contains(var.ci_reader_parameters, "origin_verify") ? [aws_ssm_parameter.origin_verify.arn] : [],
+    contains(var.ci_reader_parameters, "signing_key") ? [local.signing_key_parameter_arn, aws_ssm_parameter.signing_key_pair_id.arn] : [],
+  )
+
   ci_reader_policy_statements = [
     {
       sid       = "ReadGateParameters"
       actions   = ["ssm:GetParameter"]
-      resources = [aws_ssm_parameter.origin_verify.arn, local.signing_key_parameter_arn, aws_ssm_parameter.signing_key_pair_id.arn]
+      resources = local.ci_reader_parameter_arns
       condition = null
     },
     {

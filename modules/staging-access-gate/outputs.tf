@@ -165,7 +165,7 @@ output "signed_policy_resources" {
 }
 
 output "ci_reader_policy_statements" {
-  description = "IAM statements, in the github-actions-role policy_statements shape, that let a deploy or e2e role read the origin verification and signing key parameters and the authorizer's identity route config: ssm:GetParameter on both parameter ARNs, kms:Decrypt on the account's aws/ssm key only through SSM in this region, and lambda:GetFunction on the unqualified authorizer function ARN. No resource is a wildcard. Sids are ReadGateParameters, DecryptGateParameters and ReadGateAuthorizerPackage, so concat them into a policy that has no statements of those names."
+  description = "IAM statements, in the github-actions-role policy_statements shape, that let a deploy or e2e role read the gate parameters named in ci_reader_parameters and the authorizer's identity route config: ssm:GetParameter on the origin verification parameter, the signing key and signing key pair id parameters, or both, as ci_reader_parameters selects (both by default), kms:Decrypt on the account's aws/ssm key only through SSM in this region, and lambda:GetFunction on the unqualified authorizer function ARN. No resource is a wildcard. Sids are ReadGateParameters, DecryptGateParameters and ReadGateAuthorizerPackage, so concat them into a policy that has no statements of those names."
   value       = local.ci_reader_policy_statements
 }
 
