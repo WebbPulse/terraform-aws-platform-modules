@@ -336,6 +336,9 @@ identity_jwt = object({
   would attach to nothing.
 - A `route_settings` key naming no route is rejected at plan time. API Gateway would accept it and
   apply it to nothing.
+- The stage waits on the open routes, so a new route and its `route_settings` entry can land in one
+  apply. A route behind the identity JWT authorizer cannot be ordered that way (its authorizer
+  already waits on the stage); give it its settings in a later apply.
 - The AWS provider writes an omitted per-route `throttling_burst_limit` or `throttling_rate_limit`
   as 0, which throttles that route shut with 429s while the plan looks harmless. The module fills
   an omitted field from the stage value instead; an explicit 0 is still written and still blocks.

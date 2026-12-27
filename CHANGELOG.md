@@ -7,6 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.97.1
+
+Targets 2.97.1.
+
+### `http-api`: create routes before the stage settings that name them
+
+**No plan change** for any existing consumer (PLAT-898). `aws_apigatewayv2_stage.default` now has
+`depends_on = [aws_apigatewayv2_route.this]`, so an apply that adds a route and gives it a
+`route_settings` entry creates the route before the stage update that throttles it, instead of
+leaving the order to chance and risking API Gateway rejecting a setting for an unknown route key.
+`depends_on` adds an ordering edge only; an existing stage's plan is unchanged. Routes behind the
+identity JWT authorizer (`require_identity_jwt = true` or `authorizer = "identity_jwt"`) are not
+covered: their authorizer already waits on the stage, so ordering them too would form a cycle.
+Give such a route its settings in a later apply.
+
 ## 2.97.0
 
 Targets 2.97.0.
@@ -44,15 +59,8 @@ adds one managed policy and attachment and shrinks the inline policy.
 
 ## 2.95.2
 
-Targets 2.95.2.
-
-### `staging-access-gate`: refuse a login return path that holds a control character
-
-Fixes an open redirect in the login Lambda (SEC-67). `safeNext` already refused `//`, `/\` and any
-backslash, but a browser strips tabs and newlines from a `Location` header, so
-`/_auth/login?next=/%09/evil.com` came back as `/\t/evil.com`, passed the check, and landed the
-viewer on `//evil.com`. Any `next` holding a character below 0x20 or 0x7f now collapses to `/`.
-In-place update of the login Lambda's code only; no other plan change.
+`staging-access-gate`: the login Lambda refuses a `next` return path holding a control character, so
+a browser-stripped tab or newline can no longer turn it into an open redirect (SEC-67).
 
 ## 2.95.1
 

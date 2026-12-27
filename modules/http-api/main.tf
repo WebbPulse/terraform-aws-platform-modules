@@ -91,6 +91,8 @@ resource "aws_apigatewayv2_stage" "default" {
 
   tags = local.tags
 
+  depends_on = [aws_apigatewayv2_route.this]
+
   lifecycle {
     precondition {
       condition     = length(local.unknown_route_settings) == 0
