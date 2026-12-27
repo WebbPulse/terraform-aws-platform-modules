@@ -7,6 +7,7 @@ const securityHeaders = require('./security_headers.js');
 const hostScope = require('./host_scope.js');
 const multiDistribution = require('./multi_distribution.js');
 const unsignedDocuments = require('./unsigned_documents.js');
+const queryEncoding = require('./query_encoding.js');
 
 /** Encodes a buffer in CloudFront's URL-safe base64 alphabet. */
 function cfsafe(b){return b.toString('base64').replace(/\+/g,'-').replace(/=/g,'_').replace(/\//g,'~');}
@@ -20,7 +21,7 @@ function ev(uri, opts={}) {
   for (const s of ['a','ab','abc','abcd','{"x":1}', JSON.stringify({Statement:[{Resource:'https://*staging.example.com/*',Condition:{DateLessThan:{'AWS:EpochTime':1757200000}}}]})]) {
     assert.strictEqual(gate.decodePolicy(cfsafe(Buffer.from(s))), s, 'roundtrip '+s);
   }
-  let r = await gate.handler(ev('/cars/12', {qs:{a:{value:'1 2'}, b:{multiValue:[{value:'x'},{value:'y'}]}}}));
+  let r = await gate.handler(ev('/cars/12', {qs:{a:{value:'1%202'}, b:{multiValue:[{value:'x'},{value:'y'}]}}}));
   assert.strictEqual(r.statusCode, 302);
   assert.strictEqual(r.headers.location.value, '/_auth/login?next=' + encodeURIComponent('/cars/12?a=1%202&b=x&b=y'));
   r = await gate.handler(ev('/x', {host:'staging.example.com'}));
@@ -54,6 +55,7 @@ function ev(uri, opts={}) {
   await securityHeaders.gateTests(gate, ev);
   await multiDistribution.gateTests(ev, cookies);
   await unsignedDocuments.run(ev, cookies);
+  await queryEncoding.run(gate, ev);
   console.log('gate function tests passed');
 
   const key = crypto.generateKeyPairSync('rsa', {modulusLength: 2048});
