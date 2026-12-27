@@ -49,6 +49,11 @@ module.exports = async () => {
   assert(/value_wo_version\s*=\s*var\.origin_verify_version/.test(ov), 'origin_verify rotates on origin_verify_version');
   assert(!/^\s*(value|insecure_value)\s*=/m.test(ov), 'origin_verify sets no stored value');
 
+  const authorizer = block(tf, 'resource', 'aws_lambda_function', 'authorizer');
+  assert(/depends_on\s*=\s*\[[^\]]*\baws_ssm_parameter\.origin_verify\b/.test(authorizer), 'the authorizer is updated only after the new origin verify value is written');
+  assert(/ORIGIN_VERIFY_VERSION\s*=\s*tostring\(var\.origin_verify_version\)/.test(tf), 'the authorizer environment carries the version number, not the value');
+  assert.strictEqual([...tf.matchAll(/random_password\.origin_verify\.result/g)].length, 1, 'the origin verify value goes to the SSM parameter and nowhere else');
+
   assert(/removed\s*{\s*from\s*=\s*aws_ssm_parameter\.signing_key[\s\S]*?destroy\s*=\s*false/.test(tf), 'the signing key parameter leaves state without being deleted, so the gate keeps working until keygen overwrites it');
 
   const client = block(tf, 'resource', 'aws_cognito_user_pool_client', 'login');

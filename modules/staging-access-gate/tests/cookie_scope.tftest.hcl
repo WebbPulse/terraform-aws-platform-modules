@@ -85,8 +85,8 @@ run "the_default_domain_scope_leaves_both_lambda_environments_exactly_as_before"
   }
 
   assert {
-    condition     = sort(keys(aws_lambda_function.authorizer.environment[0].variables)) == sort(["COOKIE_DOMAIN", "HEADER_NAME", "KEY_PAIR_ID", "ORIGIN_VERIFY_PARAM"])
-    error_message = "With the default cookie_scope the authorizer environment must be the four keys it always had."
+    condition     = sort(keys(aws_lambda_function.authorizer.environment[0].variables)) == sort(["COOKIE_DOMAIN", "HEADER_NAME", "KEY_PAIR_ID", "ORIGIN_VERIFY_PARAM", "ORIGIN_VERIFY_VERSION"])
+    error_message = "With the default cookie_scope the authorizer environment must hold only the five base keys."
   }
 
   assert {

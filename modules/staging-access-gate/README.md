@@ -233,7 +233,9 @@ Since 2.83.0 no secret the gate uses is in Terraform state or a plan:
 
 - The origin verify value comes from an ephemeral `random_password` and is written with the SSM
   parameter's write-only `value_wo`. `origin_verify_version` is its `value_wo_version`: bump it to
-  write a fresh value.
+  write a fresh value. The number, never the value, is also in the authorizer Lambda's environment,
+  so the same apply updates the function once the parameter is written. Lambda then starts new
+  execution environments, which read the new value, and the old one stops working.
 - The cookie signing key pair is minted by the keygen Lambda, `<name>-access-gate-keygen`, invoked
   through `aws_lambda_invocation`. It writes the private key straight to
   `signing_key_ssm_parameter_name` and returns only the public PEM, which feeds the CloudFront

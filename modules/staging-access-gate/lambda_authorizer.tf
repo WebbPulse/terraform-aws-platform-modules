@@ -81,7 +81,7 @@ resource "aws_lambda_function" "authorizer" {
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.authorizer, aws_iam_role_policy.authorizer]
+  depends_on = [aws_cloudwatch_log_group.authorizer, aws_iam_role_policy.authorizer, aws_ssm_parameter.origin_verify]
 }
 
 resource "aws_apigatewayv2_authorizer" "origin_verify" {

@@ -52,10 +52,11 @@ locals {
   } : {}
 
   authorizer_environment = merge({
-    HEADER_NAME         = lower(var.origin_verify_header_name)
-    ORIGIN_VERIFY_PARAM = aws_ssm_parameter.origin_verify.name
-    COOKIE_DOMAIN       = var.cookie_domain
-    KEY_PAIR_ID         = aws_cloudfront_public_key.signing.id
+    HEADER_NAME           = lower(var.origin_verify_header_name)
+    ORIGIN_VERIFY_PARAM   = aws_ssm_parameter.origin_verify.name
+    ORIGIN_VERIFY_VERSION = tostring(var.origin_verify_version)
+    COOKIE_DOMAIN         = var.cookie_domain
+    KEY_PAIR_ID           = aws_cloudfront_public_key.signing.id
     },
     local.host_scoped_cookies ? { COOKIE_RESOURCES = join(",", local.signed_policy_resources) } : {},
     local.identity_jwt_environment,

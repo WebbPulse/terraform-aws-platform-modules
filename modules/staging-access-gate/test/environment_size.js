@@ -21,6 +21,7 @@ function renderEnvironment({ enforced = true } = {}) {
   const base = {
     HEADER_NAME: 'x-origin-verify',
     ORIGIN_VERIFY_PARAM: '/carmodpicker-staging/access-gate/origin-verify',
+    ORIGIN_VERIFY_VERSION: '1',
     COOKIE_DOMAIN: 'staging.carmodpicker.com',
     KEY_PAIR_ID: 'K1ABCDEFGHIJKLM',
   };

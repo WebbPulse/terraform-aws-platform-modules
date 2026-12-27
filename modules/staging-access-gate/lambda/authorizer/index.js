@@ -62,7 +62,13 @@ const DENY = { isAuthorized: false };
 
 let expectedPromise;
 
-/** Resolves the origin verification value from SSM, reading it once per execution environment. */
+/**
+ * Resolves the origin verification value from SSM, reading it once per execution
+ * environment. Terraform sets ORIGIN_VERIFY_VERSION on the function after it writes
+ * a new value, so a rotation replaces every environment that holds the old one.
+ *
+ * @returns {Promise<string>} The value a direct caller must present.
+ */
 function expected() {
   if (!expectedPromise) {
     expectedPromise = ssm
