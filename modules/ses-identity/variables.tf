@@ -34,8 +34,15 @@ variable "dkim_signing_key_length" {
 }
 
 variable "mail_from_domain" {
-  description = "Custom MAIL FROM subdomain on the domain identity, for example bounce.example.com. Null leaves the SES default MAIL FROM in place."
+  description = "Custom MAIL FROM subdomain on the domain identity. Must be a subdomain of domain. Null uses bounce.<domain> whenever the custom MAIL FROM is enabled."
   type        = string
+  default     = null
+  nullable    = true
+}
+
+variable "mail_from_enabled" {
+  description = "Set a custom MAIL FROM on the domain identity so SPF aligns with the sending domain. Null turns it on when mail_from_domain is set or the module writes the domain's records (create_dkim_records), and leaves the SES default MAIL FROM otherwise. False keeps the SES default MAIL FROM."
+  type        = bool
   default     = null
   nullable    = true
 }
@@ -151,9 +158,10 @@ variable "dmarc_record_ttl" {
 }
 
 variable "create_mail_from_records" {
-  description = "Write the MAIL FROM MX record (10 feedback-smtp.<region>.amazonses.com) and SPF TXT record (v=spf1 include:amazonses.com ~all) at mail_from_domain into dkim_records_zone_id. Needs domain, mail_from_domain and dkim_records_zone_id."
+  description = "Write the MAIL FROM MX record (10 feedback-smtp.<region>.amazonses.com) and SPF TXT record (v=spf1 include:amazonses.com ~all) at the MAIL FROM domain into dkim_records_zone_id. Null follows create_dkim_records whenever the custom MAIL FROM is enabled. True needs a domain, an enabled custom MAIL FROM and dkim_records_zone_id."
   type        = bool
-  default     = false
+  default     = null
+  nullable    = true
 }
 
 variable "mail_from_record_ttl" {

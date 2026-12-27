@@ -7,6 +7,37 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.105.0
+
+Targets 2.105.0.
+
+### `ses-identity`: custom MAIL FROM on by default where the module writes the domain's records
+
+**Plan change** for a domain identity with `create_dkim_records = true` that leaves
+`mail_from_domain` unset (PLAT-959). It now gets `bounce.<domain>` as its custom MAIL FROM, plus the
+MX record (`10 feedback-smtp.<region>.amazonses.com`) and SPF TXT record
+(`v=spf1 include:amazonses.com ~all`) at that name in `dkim_records_zone_id`. SPF then aligns with
+the sending domain, so DMARC no longer rests on DKIM alone. Expect
+`aws_sesv2_email_identity_mail_from_attributes.domain[0]`, `aws_route53_record.mail_from_mx[0]` and
+`aws_route53_record.mail_from_spf[0]` to be added. `behavior_on_mx_failure` stays
+`USE_DEFAULT_VALUE`, so mail keeps flowing on the SES default MAIL FROM until the MX resolves.
+
+- New `mail_from_enabled` (nullable bool). Null turns the custom MAIL FROM on when
+  `mail_from_domain` is set or `create_dkim_records` is true; `false` keeps the SES default.
+- `mail_from_domain` now defaults to `bounce.<domain>` whenever the custom MAIL FROM is on, and must
+  be a subdomain of `domain`.
+- `create_mail_from_records` is now nullable and defaults to following `create_dkim_records`; an
+  explicit `true` or `false` still wins.
+
+**No plan change** for a consumer that already passes `mail_from_domain` and
+`create_mail_from_records` explicitly (Standupless, CarModPicker and Flagvane), for a sender address
+identity, or for a domain whose records the module does not write. A consumer that writes its own MAIL FROM
+records with `create_dkim_records = true` must pass `create_mail_from_records = false`, or move its
+records to `module.<name>.aws_route53_record.mail_from_mx[0]` and `mail_from_spf[0]`.
+
+SES production access is not managed: hashicorp/aws 6.75.0, the newest release allowed under the
+provider freeze, has no resource for it.
+
 ## 2.104.0
 
 Targets 2.104.0.
@@ -44,19 +75,8 @@ will show it blank.
 
 ## 2.102.0
 
-Targets 2.102.0.
-
-### `spa-frontend`: add `redirect_marker` for a canonical host switched on a live site
-
-**No plan change** unless the new input is set (PLAT-976). A browser may keep a 301 without a
-`Cache-Control` indefinitely, so after a product switches its canonical host a returning visitor can
-loop between the cached redirect and the new one (CAR-189).
-
-The new optional `viewer_request_function.redirect_marker`, null by default, breaks that loop. When
-set, the canonical redirect answers 302 with `Cache-Control: no-store` and appends `<marker>=1` to
-the query, so it lands on a URL that the old cached redirect does not match. Setting it updates the
-CloudFront function in place, or the `staging-access-gate` function where a gate wraps the handler.
-`staging-access-gate` itself does not change.
+`spa-frontend`: the optional `viewer_request_function.redirect_marker` breaks a cached redirect loop
+after a canonical host switch (PLAT-976, CAR-189). No plan change unless it is set.
 
 ## 2.101.0
 

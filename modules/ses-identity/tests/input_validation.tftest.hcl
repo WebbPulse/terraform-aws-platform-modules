@@ -86,7 +86,7 @@ run "mail_from_records_without_a_zone_are_rejected" {
   expect_failures = [aws_sesv2_configuration_set.this]
 }
 
-run "mail_from_records_without_a_mail_from_domain_are_rejected" {
+run "mail_from_records_without_an_enabled_mail_from_are_rejected" {
   command = plan
 
   variables {
@@ -97,7 +97,7 @@ run "mail_from_records_without_a_mail_from_domain_are_rejected" {
   expect_failures = [aws_sesv2_configuration_set.this]
 }
 
-run "mail_from_records_are_off_by_default" {
+run "mail_from_records_are_off_when_the_module_writes_no_dkim_records" {
   command = plan
 
   variables {
@@ -107,7 +107,7 @@ run "mail_from_records_are_off_by_default" {
 
   assert {
     condition     = length(aws_route53_record.mail_from_mx) == 0 && length(aws_route53_record.mail_from_spf) == 0
-    error_message = "No MAIL FROM records may be written unless create_mail_from_records is true, so existing callers plan no change."
+    error_message = "No MAIL FROM records may be written unless create_mail_from_records or create_dkim_records is true."
   }
 }
 

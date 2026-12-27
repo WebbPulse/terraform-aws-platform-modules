@@ -25,7 +25,7 @@ output "dkim_tokens" {
 
 output "mail_from_domain" {
   description = "Custom MAIL FROM subdomain in force, null when the SES default is used."
-  value       = local.mail_from_count == 1 ? var.mail_from_domain : null
+  value       = local.effective_mail_from
 }
 
 output "send_policy_statements" {
