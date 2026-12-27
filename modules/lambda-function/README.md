@@ -54,7 +54,7 @@ module "lambda_api" {
 | `reserved_concurrent_executions` | Reserved concurrency; null or `-1` for no reservation | `null` |
 | `tracing_mode` | `Active`, `PassThrough`, or null to omit the tracing block | `"Active"` |
 | `attach_xray_write_policy` | Attach the inline X-Ray write policy when tracing is `Active` | `true` |
-| `enable_log_write` | Runtime baseline: `logs:CreateLogStream` and `logs:PutLogEvents` on the function's own log group | `false` |
+| `enable_log_write` | Runtime baseline: `logs:CreateLogStream` and `logs:PutLogEvents` on the function's own log group. Set `false` only when another policy on the role grants the same | `true` |
 | `enable_xray` | Runtime baseline: `xray:PutSpans` and `xray:PutSpansForIndexing` for the X-Ray OTLP endpoint | `false` |
 | `app_secret_arns` | Runtime baseline: `secretsmanager:GetSecretValue` on these secrets | `[]` |
 | `kms_key_arns` | Runtime baseline: `kms:Decrypt` on these key ARNs | `[]` |
@@ -199,13 +199,13 @@ function exists either way, so switching an existing function between the two ch
 | `dynamodb_stream_event_source_mapping_uuids` | UUID of each stream event source mapping, keyed as `dynamodb_stream_event_sources` was |
 | `dynamodb_stream_event_source_policy_json` | Stream read policy per entry, for a consumer attaching it elsewhere |
 | `events_path` | Path the Web Adapter posts a batch to, null when no event source is wired |
-| `runtime_baseline_policy_json` | The runtime baseline policy document, null when no baseline input is set |
+| `runtime_baseline_policy_json` | The runtime baseline policy document, null only when `enable_log_write` is `false` and no other baseline input is set |
 | `dynamodb_access_policy_json` | The policy `dynamodb_access` renders, null when it names no table |
 
 ## Gotchas
 
-- The module creates the execution role but grants it nothing beyond what an input asks for. The
-  runtime baseline covers the statements every product repeated: its own log group, the X-Ray OTLP
+- The module creates the execution role with log write on the function's own log group, and otherwise
+  grants it only what an input asks for. The runtime baseline covers the statements every product repeated: its own log group, the X-Ray OTLP
   span endpoint, the app secret and a KMS decrypt. Attach anything else (tables, queues, SES) yourself
   with `aws_iam_role_policy` against `role_id`.
 - **Adopting the runtime baseline is a delete in the caller, not a move.** The baseline is a new

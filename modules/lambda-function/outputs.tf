@@ -74,7 +74,7 @@ output "xray_write_policy_attached" {
 }
 
 output "runtime_baseline_policy_json" {
-  description = "The runtime baseline policy document built from enable_log_write, enable_xray, app_secret_arns and kms_key_arns, already attached to the execution role. Null when none of those inputs is set."
+  description = "The runtime baseline policy document built from enable_log_write, enable_xray, app_secret_arns and kms_key_arns, already attached to the execution role. Null only when enable_log_write is false and none of the others is set."
   value       = local.runtime_baseline_enabled ? data.aws_iam_policy_document.runtime_baseline[0].json : null
 }
 

@@ -87,19 +87,6 @@ resource "aws_ecr_repository_policy" "api" {
   policy     = data.aws_iam_policy_document.ecr_pull.json
 }
 
-data "aws_iam_policy_document" "runtime" {
-  statement {
-    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${module.api_lambda.log_group_arn}:*"]
-  }
-}
-
-resource "aws_iam_role_policy" "runtime" {
-  name   = "runtime"
-  role   = module.api_lambda.role_id
-  policy = data.aws_iam_policy_document.runtime.json
-}
-
 module "api" {
   source = "../../modules/http-api"
 
