@@ -33,7 +33,7 @@ logger.setLevel(logging.INFO)
 
 type VerdictName = Literal["spamVerdict", "virusVerdict", "dmarcVerdict"]
 type ReceiptVerdictName = Literal["spamVerdict", "virusVerdict", "spfVerdict", "dkimVerdict", "dmarcVerdict"]
-type Outcome = Literal["dropped", "unrouted", "forwarded", "too_large"]
+type Outcome = Literal["dropped", "store_only", "unrouted", "forwarded", "too_large"]
 
 CommonHeaders = TypedDict("CommonHeaders", {"from": list[str]}, total=False)
 
@@ -245,6 +245,8 @@ class Config:
         max_message_bytes: Largest rewritten message that is forwarded whole.
         routes_ttl_seconds: How long a container reuses the routing document it read.
         trusted_sender_domains: Lowercased From domains whose spam verdict is excused when DMARC passes.
+        store_only_addresses: Lowercased addresses whose mail is kept in the bucket and never forwarded,
+            whatever the routing document says; a plus-addressed variant counts as the address.
     """
 
     bucket: str
@@ -256,6 +258,7 @@ class Config:
     max_message_bytes: int = SES_V2_MAX_MESSAGE_BYTES
     routes_ttl_seconds: int = 60
     trusted_sender_domains: tuple[str, ...] = ()
+    store_only_addresses: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
@@ -281,6 +284,7 @@ class Config:
             max_message_bytes=int(env.get("MAX_MESSAGE_BYTES", SES_V2_MAX_MESSAGE_BYTES)),
             routes_ttl_seconds=int(env.get("ROUTES_TTL_SECONDS", "60")),
             trusted_sender_domains=parse_domains(env.get("TRUSTED_SENDER_DOMAINS", "")),
+            store_only_addresses=parse_addresses(env.get("STORE_ONLY_ADDRESSES", "")),
         )
 
 
@@ -411,6 +415,51 @@ def parse_domains(text: str) -> tuple[str, ...]:
         The domains, lowercased, in order.
     """
     return tuple(domain for part in text.split(",") if (domain := part.strip().lower().rstrip(".")))
+
+
+def base_address(address: str) -> str:
+    """An address lowercased with any plus tag removed from its local part.
+
+    Args:
+        address: An email address such as `Team+tag@Example.com`.
+
+    Returns:
+        The address without its plus tag, lowercased, such as `team@example.com`.
+    """
+    local, at, domain = address.strip().lower().rpartition("@")
+    if not at:
+        return domain
+    return f"{local.partition('+')[0]}@{domain}"
+
+
+def parse_addresses(text: str) -> tuple[str, ...]:
+    """Split a comma separated address list into base addresses.
+
+    Args:
+        text: Addresses separated by commas; blanks and surrounding whitespace are ignored.
+
+    Returns:
+        Each address lowercased without a plus tag, in order.
+    """
+    return tuple(base_address(part) for part in text.split(",") if part.strip())
+
+
+def split_store_only(recipients: Iterable[str], store_only: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Separate the recipients that are store-only test inboxes from the ones that are routed.
+
+    Args:
+        recipients: Addresses from the receipt.
+        store_only: Lowercased addresses never forwarded.
+
+    Returns:
+        The routed recipients and the store-only recipients, each in receipt order.
+    """
+    kept = set(store_only)
+    routed: list[str] = []
+    stored: list[str] = []
+    for recipient in recipients:
+        (stored if base_address(recipient) in kept else routed).append(recipient)
+    return routed, stored
 
 
 def verdict_status(receipt: Receipt, name: ReceiptVerdictName) -> str:
@@ -789,8 +838,13 @@ def forward(event: SesEvent, config: Config, s3: S3Client, ses: SesClient, ssm: 
         log("forward_dropped", message_id=message_id, source=source, recipients=recipients, failed=failed)
         return {"disposition": "CONTINUE", "outcome": "dropped", "failed": failed}
 
+    routed, _ = split_store_only(recipients, config.store_only_addresses)
+    if not routed:
+        log("forward_store_only", message_id=message_id, recipients=recipients)
+        return {"disposition": "CONTINUE", "outcome": "store_only"}
+
     routing = cache.get(ssm, config.routes_parameter, config.routes_ttl_seconds)
-    destinations = resolve_destinations(recipients, routing, excluded=[config.from_address, *recipients])
+    destinations = resolve_destinations(routed, routing, excluded=[config.from_address, *recipients])
     if not destinations:
         log("forward_unrouted", message_id=message_id, source=source, recipients=recipients)
         return {"disposition": "CONTINUE", "outcome": "unrouted"}

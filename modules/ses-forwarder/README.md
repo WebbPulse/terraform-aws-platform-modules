@@ -81,6 +81,7 @@ resource "aws_ses_receipt_rule" "webbpulse" {
 | `additional_send_resource_arns` | Further SES resources the role may send against, for sandbox recipient identities | `[]` |
 | `max_message_bytes` | Largest rewritten message forwarded whole; a larger one becomes a notice. At most 40 MiB | `41943040` |
 | `trusted_sender_domains` | From domains, and their subdomains, whose spam `FAIL` is excused when DMARC passes. Virus and DMARC failures always drop | `[]` |
+| `store_only_addresses` | Lowercase addresses kept in the bucket and never forwarded, whatever the routing document says; plus-addressed variants included | `[]` |
 | `receipt_rule_arn` | Narrows the SES invoke permission to one receipt rule; null allows any rule in the account | `null` |
 | `memory_size` | Function memory in MB | `512` |
 | `timeout` | Function timeout in seconds | `60` |
@@ -118,6 +119,14 @@ A recipient is matched by exact address, then by `@domain`, then falls to `defau
 compared case-insensitively. The destinations of every recipient are de-duplicated into one send,
 split into calls of 50. The forwarding address and the received addresses themselves are never
 destinations, which stops a route from looping back through the receipt rule.
+
+A route to an empty list, such as `"qa@webbpulse.com": []`, beats the default and forwards nothing:
+the message stays in the bucket and the function logs `forward_unrouted`. Because that lives in the
+hand-edited parameter, durable test inboxes belong in `store_only_addresses` instead. A recipient on
+that list, compared lowercased and without any plus tag, is removed before routing: a message only
+to store-only addresses logs `forward_store_only` and sends nothing, and one that also names a
+routed recipient is forwarded for that recipient alone. Give such an address its own receipt rule,
+ahead of the catch-all and ending in a stop action, when it needs its own key prefix.
 
 Terraform seeds the parameter from `routes` and `default_destinations` and then ignores its value,
 so a new address or domain is an edit to the parameter, picked up within `routes_cache_seconds`,

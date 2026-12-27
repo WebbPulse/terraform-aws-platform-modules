@@ -169,6 +169,7 @@ class Harness:
         max_message_bytes: int = forwarder.SES_V2_MAX_MESSAGE_BYTES,
         configuration_set: str | None = None,
         trusted_sender_domains: tuple[str, ...] = (),
+        store_only_addresses: tuple[str, ...] = (),
     ) -> None:
         """Create the harness.
 
@@ -177,6 +178,7 @@ class Harness:
             max_message_bytes: Size limit under test.
             configuration_set: Configuration set name, or None.
             trusted_sender_domains: Domains whose spam verdict DMARC can excuse.
+            store_only_addresses: Addresses kept in the bucket and never forwarded.
         """
         self.config: forwarder.Config = forwarder.Config(
             bucket="mail-inbound",
@@ -187,6 +189,7 @@ class Harness:
             configuration_set=configuration_set,
             max_message_bytes=max_message_bytes,
             trusted_sender_domains=trusted_sender_domains,
+            store_only_addresses=store_only_addresses,
         )
         self.s3: FakeS3 = FakeS3({})
         self.ses: FakeSes = FakeSes()

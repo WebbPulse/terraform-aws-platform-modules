@@ -3,6 +3,7 @@
 import email.message
 import email.parser
 import email.policy
+import json
 
 import pytest
 
@@ -461,3 +462,56 @@ def test_config_reads_trusted_sender_domains() -> None:
 
     assert config.trusted_sender_domains == ("microsoft.com", "github.com")
     assert forwarder.Config.from_env(base).trusted_sender_domains == ()
+
+
+STORE_ONLY: tuple[str, ...] = ("flagvane-staging@webbpulse.com",)
+
+
+@pytest.mark.parametrize("recipient", ["flagvane-staging@webbpulse.com", "Flagvane-Staging+invite@WebbPulse.com"])
+def test_a_store_only_address_is_never_forwarded(recipient: str, caplog: pytest.LogCaptureFixture) -> None:
+    """A store-only test inbox, plus-addressed or not, sends nothing though the default would catch it."""
+    harness = Harness(store_only_addresses=STORE_ONLY)
+    harness.store("msg-1", load("plain.eml"))
+
+    result = harness.run(make_event(recipients=(recipient,)))
+
+    assert result["outcome"] == "store_only"
+    assert harness.ses.requests == []
+    assert "forward_store_only" in caplog.text
+
+
+def test_the_default_route_no_longer_catches_a_store_only_address() -> None:
+    """Alongside a routed recipient, the store-only one contributes no destination of its own."""
+    harness = Harness(
+        routes={"routes": {"tyler@webbpulse.com": ["tyler.personal@gmail.com"]}, "default": ["catchall@gmail.com"]},
+        store_only_addresses=STORE_ONLY,
+    )
+    harness.store("msg-1", load("plain.eml"))
+
+    result = harness.run(make_event(recipients=("flagvane-staging@webbpulse.com", "tyler@webbpulse.com")))
+
+    assert result["outcome"] == "forwarded"
+    assert harness.ses.requests[0]["Destination"] == {"ToAddresses": ["tyler.personal@gmail.com"]}
+
+
+def test_an_empty_route_stores_the_message_without_forwarding() -> None:
+    """A route to an empty list beats the default: the parser accepts it and nothing is sent."""
+    document: dict[str, object] = {"routes": {"flagvane-staging@webbpulse.com": []}, "default": ["all@gmail.com"]}
+    routing = forwarder.Routing.parse(json.dumps(document))
+    harness = Harness(routes=document)
+    harness.store("msg-1", load("plain.eml"))
+
+    result = harness.run(make_event(recipients=("flagvane-staging@webbpulse.com",)))
+
+    assert routing.destinations_for("flagvane-staging@webbpulse.com") == ()
+    assert result["outcome"] == "unrouted"
+    assert harness.ses.requests == []
+
+
+def test_config_reads_store_only_addresses() -> None:
+    """STORE_ONLY_ADDRESSES is split on commas, lowercased and stripped of plus tags; unset means none."""
+    base = {"MAIL_BUCKET": "b", "ROUTES_PARAMETER": "/p", "FROM_ADDRESS": FROM_ADDRESS, "FROM_LABEL": "webbpulse"}
+    config = forwarder.Config.from_env({**base, "STORE_ONLY_ADDRESSES": " A-Staging@WebbPulse.com ,,b+x@example.com "})
+
+    assert config.store_only_addresses == ("a-staging@webbpulse.com", "b@example.com")
+    assert forwarder.Config.from_env(base).store_only_addresses == ()

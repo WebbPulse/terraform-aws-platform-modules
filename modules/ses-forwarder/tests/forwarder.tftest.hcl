@@ -93,6 +93,7 @@ run "the_environment_carries_the_runtime_settings" {
       CONFIGURATION_SET_NAME = ""
       MAX_MESSAGE_BYTES      = "41943040"
       TRUSTED_SENDER_DOMAINS = ""
+      STORE_ONLY_ADDRESSES   = ""
     })
     error_message = "The environment must name the bucket, prefix, routes parameter, cache TTL, From address and label, configuration set and size limit the handler reads, and carry no destinations, which live in SSM."
   }
