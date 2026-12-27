@@ -24,12 +24,23 @@ function appHandler(event) {
         parts.push(k + '=' + entry.value);
       }
     }
+%{ if redirect_marker != null ~}
+    parts.push('${redirect_marker}=1');
+%{ endif ~}
     var query = parts.length ? '?' + parts.join('&') : '';
     return {
+%{ if redirect_marker != null ~}
+      statusCode: 302,
+      statusDescription: 'Found',
+%{ else ~}
       statusCode: 301,
       statusDescription: 'Moved Permanently',
+%{ endif ~}
       headers: {
         location: { value: 'https://${canonical_host_name}' + uri + query },
+%{ if redirect_marker != null ~}
+        'cache-control': { value: 'no-store' },
+%{ endif ~}
       },
     };
   }

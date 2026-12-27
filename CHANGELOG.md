@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.102.0
+
+Targets 2.102.0.
+
+### `spa-frontend`: add `redirect_marker` for a canonical host switched on a live site
+
+**No plan change** unless the new input is set (PLAT-976). A browser may keep a 301 without a
+`Cache-Control` indefinitely, so after a product switches its canonical host a returning visitor can
+loop between the cached redirect and the new one (CAR-189).
+
+The new optional `viewer_request_function.redirect_marker`, null by default, breaks that loop. When
+set, the canonical redirect answers 302 with `Cache-Control: no-store` and appends `<marker>=1` to
+the query, so it lands on a URL that the old cached redirect does not match. Setting it updates the
+CloudFront function in place, or the `staging-access-gate` function where a gate wraps the handler.
+`staging-access-gate` itself does not change.
+
 ## 2.101.0
 
 Targets 2.101.0.
@@ -44,22 +60,9 @@ function they create, and `status-page` passes `true`, so none of them changes.
 
 ## 2.98.0
 
-Targets 2.98.0.
-
-### `spa-frontend`, `staging-access-gate`: pass the query string through without encoding it again
-
-CloudFront Functions hand over `request.querystring` keys and values still percent-encoded, as the
-viewer sent them. `spa-frontend`'s canonical-host 301 and the gate's login return path both ran
-`encodeURIComponent` on them again, so `%3A` arrived as `%253A`, which broke the CarModPicker
-extension's sign-in through the apex redirect (PLAT-928, CAR-171). Both now join the keys and values
-verbatim; the gate's `next` is still encoded once, as a whole, into the login URL.
-
-The CloudFront function code changes for every consumer with `viewer_request_function` set to a
-`www` or `apex` canonical host, and for every `staging-access-gate` function; nothing else in the plan
-changes. Every existing check stays: the unsigned gate's `safeNext` still sends a `next` holding a
-raw `//` or `\` anywhere, query string included, to the site root, and the login Lambda still applies
-its own `safeNext`. An encoded `%2F%2F` keeps its deep link, because it is never decoded before the
-browser follows the same-origin return path.
+`spa-frontend`, `staging-access-gate`: the canonical redirect and the gate's login return path pass the
+query string through without encoding it again (PLAT-928). The CloudFront function code changes in
+place for consumers of either.
 
 ## 2.97.1
 

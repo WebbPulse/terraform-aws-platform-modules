@@ -205,3 +205,89 @@ run "an_unknown_canonical_host_is_refused" {
 
   expect_failures = [var.viewer_request_function]
 }
+
+run "a_redirect_marker_makes_the_redirect_temporary_and_marked" {
+  command = plan
+
+  variables {
+    viewer_request_function = {
+      domain          = "example.com"
+      redirect_marker = "from_www"
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "parts.push('from_www=1');")
+    error_message = "The marker must be appended to the redirect's query, so the target is a URL no cached redirect matches."
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 302") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301")
+    error_message = "A marked redirect must answer 302 only."
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "'cache-control': { value: 'no-store' }")
+    error_message = "A marked redirect must never be cached."
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].comment, "302 redirect")
+    error_message = "The function comment must name the status the redirect answers."
+  }
+}
+
+run "no_redirect_marker_keeps_the_permanent_redirect" {
+  command = plan
+
+  variables {
+    viewer_request_function = {
+      domain = "example.com"
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "=1'") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "cache-control")
+    error_message = "Without a marker the redirect must stay the same 301, with an unmarked query and no new header."
+  }
+}
+
+run "a_redirect_marker_that_breaks_out_of_the_query_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = {
+      domain          = "example.com"
+      redirect_marker = "from'www"
+    }
+  }
+
+  expect_failures = [var.viewer_request_function]
+}
+
+run "an_uppercase_redirect_marker_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = {
+      domain          = "example.com"
+      redirect_marker = "From_www"
+    }
+  }
+
+  expect_failures = [var.viewer_request_function]
+}
+
+run "a_redirect_marker_without_a_redirect_is_refused" {
+  command = plan
+
+  variables {
+    viewer_request_function = {
+      domain          = "example.com"
+      canonical_host  = "none"
+      redirect_marker = "from_www"
+    }
+  }
+
+  expect_failures = [var.viewer_request_function]
+}

@@ -19,10 +19,13 @@ locals {
     : "www.${try(var.viewer_request_function.domain, "")}"
   )
 
+  viewer_request_redirect_marker = try(var.viewer_request_function.redirect_marker, null)
+  viewer_request_redirect_status = local.viewer_request_redirect_marker == null ? 301 : 302
+
   viewer_request_redirect_description = (
     local.viewer_request_canonical_host == "www"
-    ? "Apex to www 301 redirect. Keeps www.${try(var.viewer_request_function.domain, "")} canonical."
-    : "www to apex 301 redirect. Keeps ${try(var.viewer_request_function.domain, "")} canonical."
+    ? "Apex to www ${local.viewer_request_redirect_status} redirect. Keeps www.${try(var.viewer_request_function.domain, "")} canonical."
+    : "www to apex ${local.viewer_request_redirect_status} redirect. Keeps ${try(var.viewer_request_function.domain, "")} canonical."
   )
 
   viewer_request_handler_js = (
@@ -35,6 +38,7 @@ locals {
       canonical_host_name  = local.viewer_request_canonical_host_name
       redirect_from_host   = local.viewer_request_redirect_from_host
       redirect_description = local.viewer_request_redirect_description
+      redirect_marker      = local.viewer_request_redirect_marker
       prerendered_paths    = local.viewer_request_prerendered_paths
     })
   )

@@ -475,7 +475,7 @@ variable "distribution_tags" {
 }
 
 variable "viewer_request_function" {
-  description = "Build the viewer-request CloudFront Function in this module instead of taking one by ARN. canonical_host picks which hostname wins: apex redirects www.<domain> to <domain>, www redirects <domain> to www.<domain>, and none writes no redirect at all and leaves only the SPA URI rewrite. domain is the registrable domain without a www prefix. Null keeps today's behaviour, where the function is the caller's and arrives through viewer_request_function_arn. Setting both is refused. name defaults to <name>-uri-rewrite, which is what a product whose module name is <prefix>-frontend already calls its function; name is immutable on a CloudFront Function, so an adopter with a different existing name sets it here or gets a replacement. prerendered_paths, null by default, leaves the URI rewrite as it is: an extensionless path P becomes P/index.html and a missing object falls back to the shell through spa_fallback_error_codes. Set it, to the list of routes that have their own prerendered P/index.html such as [\"/pricing\"], and the function resolves SPA routes itself: a listed route becomes P/index.html and every other extensionless path becomes /index.html, so the distribution needs no error-code fallback. api_origin requires it whenever this function is built."
+  description = "Build the viewer-request CloudFront Function in this module instead of taking one by ARN. canonical_host picks which hostname wins: apex redirects www.<domain> to <domain>, www redirects <domain> to www.<domain>, and none writes no redirect at all and leaves only the SPA URI rewrite. domain is the registrable domain without a www prefix. Null keeps today's behaviour, where the function is the caller's and arrives through viewer_request_function_arn. Setting both is refused. name defaults to <name>-uri-rewrite, which is what a product whose module name is <prefix>-frontend already calls its function; name is immutable on a CloudFront Function, so an adopter with a different existing name sets it here or gets a replacement. prerendered_paths, null by default, leaves the URI rewrite as it is: an extensionless path P becomes P/index.html and a missing object falls back to the shell through spa_fallback_error_codes. Set it, to the list of routes that have their own prerendered P/index.html such as [\"/pricing\"], and the function resolves SPA routes itself: a listed route becomes P/index.html and every other extensionless path becomes /index.html, so the distribution needs no error-code fallback. api_origin requires it whenever this function is built. redirect_marker, null by default, leaves the canonical host redirect a 301. Set it, for example to from_www, after switching canonical_host on a live site: the redirect becomes an uncached 302 and appends <marker>=1 to the query, so it lands on a URL that a browser's cached redirect from before the switch does not match."
   type = object({
     domain            = string
     canonical_host    = optional(string, "apex")
@@ -484,6 +484,7 @@ variable "viewer_request_function" {
     publish           = optional(bool, true)
     runtime           = optional(string, "cloudfront-js-2.0")
     prerendered_paths = optional(list(string))
+    redirect_marker   = optional(string)
   })
   default  = null
   nullable = true
@@ -508,6 +509,16 @@ variable "viewer_request_function" {
       for path in var.viewer_request_function.prerendered_paths : can(regex("^/[A-Za-z0-9._~/-]*[A-Za-z0-9_~-]$", path)) && !strcontains(path, "//")
     ])
     error_message = "viewer_request_function.prerendered_paths entries must be routes such as /pricing: a leading /, no trailing /, no //, no quote, query or fragment, and not / itself, which always serves the shell."
+  }
+
+  validation {
+    condition     = var.viewer_request_function == null ? true : var.viewer_request_function.redirect_marker == null ? true : can(regex("^[a-z][a-z0-9_-]*$", var.viewer_request_function.redirect_marker))
+    error_message = "viewer_request_function.redirect_marker must be a query parameter name of lowercase letters, digits, _ or -, starting with a letter."
+  }
+
+  validation {
+    condition     = var.viewer_request_function == null ? true : var.viewer_request_function.redirect_marker == null ? true : var.viewer_request_function.canonical_host != "none"
+    error_message = "viewer_request_function.redirect_marker needs a canonical_host of apex or www, because none writes no redirect to mark."
   }
 }
 

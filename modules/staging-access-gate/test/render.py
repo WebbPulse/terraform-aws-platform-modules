@@ -8,7 +8,7 @@ app = '''function appHandler(event) {
   var request = event.request;
   var host = request.headers.host && request.headers.host.value;
   if (host === 'staging.example.com') {
-    return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: 'https://www.staging.example.com' + request.uri } } };
+    return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: 'https://www.staging.example.com' + request.uri }, 'cache-control': { value: 'max-age=300' } } };
   }
   if (host === 'strip-slash.example.com' && request.uri.length > 1 && request.uri.endsWith('/')) {
     request.uri = request.uri.slice(0, -1);
