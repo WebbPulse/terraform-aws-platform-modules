@@ -49,6 +49,7 @@ module "github_actions_role" {
 | `additional_policy_arns` | Consumer-owned or AWS managed policy ARNs to attach, by position | `[]` |
 | `lambda_image_deploy` | Preset: `{ function_arns, invoke_function_arns }` for image deploys and a smoke invoke | `null` |
 | `lambda_zip_deploy` | Preset: `{ function_arns, invoke_function_arns }` for zip deploys that publish a version and move an alias, and an alias smoke invoke | `null` |
+| `lambda_invoke_aliases` | Preset: `[{ function_arn, alias }]`, `lambda:InvokeFunction` on exactly each `<function_arn>:<alias>`, never `<arn>:*` | `[]` |
 | `ecr_push` | Preset: `{ repository_arns, pull_repository_arns }` for ECR auth, push and base image pull | `null` |
 | `spa_deploy` | Preset: `{ bucket_arns, distribution_arns }` for an S3 sync and CloudFront invalidation | `null` |
 | `codeartifact_read` | Preset: `{ domain_owner, domain, region, repositories }` for package reads from CodeArtifact; `{}` means the shared `webbpulse` domain | `null` |
@@ -77,6 +78,7 @@ Each enabled preset renders its fixed statements into its own customer-managed p
 | `lambda_image_deploy` | `LambdaSmokeInvoke` | `lambda:InvokeFunction` on `invoke_function_arns`; null reuses `function_arns`, `[]` drops the statement |
 | `lambda_zip_deploy` | `LambdaZipDeploy` | `lambda:GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `PublishVersion`, `GetAlias`, `UpdateAlias` on each of `function_arns` and `<arn>:*` |
 | `lambda_zip_deploy` | `LambdaSmokeInvoke` | `lambda:InvokeFunction` on each of `invoke_function_arns` and `<arn>:*`; omitted or `[]` drops the statement |
+| `lambda_invoke_aliases` | `LambdaAliasInvoke` | `lambda:InvokeFunction` on each `<function_arn>:<alias>` and nothing else; `[]` creates no policy |
 | `ecr_push` | `EcrAuth` | `ecr:GetAuthorizationToken` on `*` |
 | `ecr_push` | `EcrPush` | layer upload, `PutImage`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer`, `GetRepositoryPolicy` on `repository_arns` |
 | `ecr_push` | `EcrPull` | `BatchCheckLayerAvailability`, `BatchGetImage`, `DescribeImages`, `GetDownloadUrlForLayer` on `pull_repository_arns`, omitted when empty |
@@ -147,6 +149,12 @@ Each enabled preset renders its fixed statements into its own customer-managed p
   invoke, not the deployed functions, so a caller that predates it plans no change. The smoke
   invoke calls an alias, so the grant covers `<arn>:*`. Pass the same list as `function_arns` to
   smoke every deployed function.
+- `lambda_invoke_aliases` is the narrow smoke invoke: each `{ function_arn, alias }` grants
+  `lambda:InvokeFunction` on `<function_arn>:<alias>` only, so the role cannot invoke `$LATEST`,
+  another version or another alias. With `lambda-api`, pass `module.lambda_api.function_arn` and
+  `module.lambda_api.alias_name`. It takes no wildcard, no qualified ARN, no `$LATEST` and no
+  version number; use it instead of `lambda_zip_deploy.invoke_function_arns` when the smoke only
+  calls the alias it just moved.
 - Both Lambda presets accept a function name prefix ending in one `*`, such as
   `arn:aws:lambda:<region>:<account>:function:standupless-staging-*`, so new functions under the
   prefix are covered without a module change. The prefix must be non-empty: `function:*` and a `*`

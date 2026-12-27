@@ -166,6 +166,13 @@ locals {
         },
       ],
     )
+    lambda_invoke_aliases = length(var.lambda_invoke_aliases) == 0 ? [] : [
+      {
+        sid       = "LambdaAliasInvoke"
+        actions   = tolist(["lambda:InvokeFunction"])
+        resources = tolist([for a in var.lambda_invoke_aliases : "${a.function_arn}:${a.alias}"])
+      },
+    ]
     ecr_push = concat(
       var.ecr_push == null ? [] : [
         {

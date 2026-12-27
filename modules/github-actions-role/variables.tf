@@ -285,6 +285,37 @@ variable "lambda_zip_deploy" {
   }
 }
 
+variable "lambda_invoke_aliases" {
+  description = "Aliases the role may invoke, such as the alias a post deploy smoke invoke calls, one { function_arn, alias } per grant. Each entry grants lambda:InvokeFunction on exactly <function_arn>:<alias> (sid LambdaAliasInvoke), never <function_arn>:* or the unqualified function, so the role cannot invoke $LATEST, another version or another alias. function_arn is an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>, with no wildcard and no qualifier; from lambda-api pass module.lambda_api.function_arn and module.lambda_api.alias_name. alias is a Lambda alias name: 1 to 128 letters, digits, - or _, not all digits, since that names a version. Entries must be distinct. The statement goes in a managed policy named <role_name>-lambda-invoke-aliases attached to the role, not in the inline policy. An empty list, the default, adds nothing."
+  type = list(object({
+    function_arn = string
+    alias        = string
+  }))
+  default  = []
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for a in var.lambda_invoke_aliases :
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", a.function_arn))
+    ])
+    error_message = "Every lambda_invoke_aliases function_arn must be an unqualified Lambda function ARN of the form arn:aws:lambda:<region>:<account>:function:<name>. A wildcard, a :<qualifier> suffix and any other ARN are rejected; the module appends the alias itself."
+  }
+
+  validation {
+    condition = alltrue([
+      for a in var.lambda_invoke_aliases :
+      can(regex("^[A-Za-z0-9_-]{1,128}$", a.alias)) && !can(regex("^[0-9]+$", a.alias))
+    ])
+    error_message = "Every lambda_invoke_aliases alias must be a Lambda alias name: 1 to 128 letters, digits, - or _, and not all digits. A wildcard, $LATEST and a version number are rejected."
+  }
+
+  validation {
+    condition     = length(distinct([for a in var.lambda_invoke_aliases : "${a.function_arn}:${a.alias}"])) == length(var.lambda_invoke_aliases)
+    error_message = "lambda_invoke_aliases contains a duplicate entry."
+  }
+}
+
 variable "ecr_push" {
   description = "Preset for pushing images to ECR. Adds ecr:GetAuthorizationToken on * (sid EcrAuth), the layer upload, PutImage and read actions on repository_arns (sid EcrPush), and the four pull actions on pull_repository_arns, for example a shared base image in another account (sid EcrPull). The statements go in a managed policy named <role_name>-ecr-push attached to the role, not in the inline policy. ecr:SetRepositoryPolicy is deliberately left out; grant it through policy_statements if a workflow really sets a repository policy. Null, the default, adds nothing."
   type = object({

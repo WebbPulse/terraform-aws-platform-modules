@@ -14,7 +14,7 @@ output "oidc_provider_arn" {
 }
 
 output "managed_policy_arns" {
-  description = "ARNs of the managed policies this module creates and attaches, keyed by preset name (lambda_image_deploy, lambda_zip_deploy, ecr_push, spa_deploy) or managed_statements. Only enabled ones appear."
+  description = "ARNs of the managed policies this module creates and attaches, keyed by preset name (lambda_image_deploy, lambda_zip_deploy, lambda_invoke_aliases, ecr_push, spa_deploy, codeartifact_read, lambda_artifact_upload) or managed_statements. Only enabled ones appear."
   value       = { for key, policy in aws_iam_policy.this : key => policy.arn }
 }
 
