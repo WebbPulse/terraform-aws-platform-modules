@@ -150,7 +150,8 @@ structure, encodings and attachments are never re-encoded.
 
 SES's verdicts miss phishing that authenticates as its own domain. Three rules look for it in every
 message that is forwarded, and **hold nothing**: a match writes one `spam_rule_would_hold` line per rule,
-carrying only `rule` and `sender_domain`, and the message is forwarded as usual.
+carrying only `rule` and `sender_domain`, and the message is forwarded as usual. The rules run before the
+send; if one raises, the function logs `spam_rules_failed` with the exception type and still forwards.
 
 | Rule | Matches |
 | --- | --- |
@@ -217,7 +218,7 @@ sending a notice for an oversized message.
   private but not secret. It is limited to 4 KB.
 - Each message writes one JSON line: `forward_sent`, `forward_dropped` (with the failed verdicts),
   `forward_unrouted` or `forward_too_large`, plus `forward_spam_excused` before a trusted sender's
-  spam `FAIL` is forwarded and `spam_rule_would_hold` after a message a spam rule matched. A metric filter on `forward_dropped` is the cheap way
+  spam `FAIL` is forwarded and `spam_rule_would_hold` before a message a spam rule matched is forwarded. A metric filter on `forward_dropped` is the cheap way
   to watch what the verdicts are discarding.
 - The pytest suite lives in `test/` and runs in CI when this module is affected:
   `uvx --python 3.13 pytest -q -p no:cacheprovider test` from the module directory.

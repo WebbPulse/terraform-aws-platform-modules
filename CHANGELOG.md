@@ -14,11 +14,11 @@ Targets 2.110.0.
 ### `ses-forwarder`: log what three spam rules would hold
 
 **Plan change** for every consumer (PLAT-1070): the function's code changes in place. No message is held
-or altered. After forwarding, the function logs `spam_rule_would_hold` with only the rule and the From
+or altered. Before forwarding, the function logs `spam_rule_would_hold` with only the rule and the From
 domain when a message matches `brand_impersonation` (a display name claims Amazon, AWS, GitHub, Google
 or Microsoft from a domain that is not theirs), `brand_impersonation_no_dmarc` (the same, with no usable
-DMARC record) or `rotating_prefix_domain` (a try, use or meet prefix, or a works suffix). There is no
-new input.
+DMARC record) or `rotating_prefix_domain` (a try, use or meet prefix, or a works suffix). A rule that
+fails logs `spam_rules_failed` and the message is still forwarded. There is no new input.
 
 ## 2.109.0
 

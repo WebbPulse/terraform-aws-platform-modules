@@ -740,18 +740,23 @@ def matching_spam_rules(display_name: str, domain: str, receipt: Receipt) -> lis
 def report_spam_rules(header_block: bytes, receipt: Receipt) -> None:
     """Log each spam rule that would hold a message, without holding it.
 
-    The log line carries only the rule and the From domain, never an address or a name.
+    The log line carries only the rule and the From domain, never an address or a name. This runs
+    before the send and never raises, so a failure here neither stops a forward nor makes Lambda
+    retry one that was already sent; it is logged by its exception type alone.
 
     Args:
         header_block: The header bytes from `split_message`.
         receipt: The `receipt` object of the SES event record.
     """
-    name, address = original_sender(header_block)
-    domain = address.rpartition("@")[2].strip().lower().rstrip(".")
-    if not domain:
-        return
-    for rule in matching_spam_rules(name, domain, receipt):
-        log("spam_rule_would_hold", rule=rule, sender_domain=domain)
+    try:
+        name, address = original_sender(header_block)
+        domain = address.rpartition("@")[2].strip().lower().rstrip(".")
+        if not domain:
+            return
+        for rule in matching_spam_rules(name, domain, receipt):
+            log("spam_rule_would_hold", rule=rule, sender_domain=domain)
+    except Exception as error:  # noqa: BLE001
+        log("spam_rules_failed", error=type(error).__name__)
 
 
 def format_from(display_name: str, address: str) -> str:
@@ -950,21 +955,21 @@ def forward(event: SesEvent, config: Config, s3: S3Client, ses: SesClient, ssm: 
 
     if size > config.max_message_bytes:
         header_block = _read_header_block(obj["Body"])
+        report_spam_rules(header_block, receipt)
     else:
         raw = obj["Body"].read()
+        header_block = split_message(raw)[0]
+        report_spam_rules(header_block, receipt)
         message = rewrite(raw, config.from_address, config.from_label)
         size = len(message)
         if size <= config.max_message_bytes:
             ids = send(ses, message, destinations, config.configuration_set)
             log("forward_sent", message_id=message_id, recipients=recipients, destinations=len(destinations), size=size, ses_message_ids=ids)
-            report_spam_rules(split_message(raw)[0], receipt)
             return {"disposition": "CONTINUE", "outcome": "forwarded", "ses_message_ids": ids}
-        header_block = split_message(raw)[0]
 
     notice = too_large_notice(header_block, size, config.max_message_bytes, location, config.from_address, config.from_label, recipients)
     ids = send(ses, notice, destinations, config.configuration_set)
     log("forward_too_large", message_id=message_id, recipients=recipients, size=size, limit=config.max_message_bytes, location=location, ses_message_ids=ids)
-    report_spam_rules(header_block, receipt)
     return {"disposition": "CONTINUE", "outcome": "too_large", "ses_message_ids": ids}
 
 

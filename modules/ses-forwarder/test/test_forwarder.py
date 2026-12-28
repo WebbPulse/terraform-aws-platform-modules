@@ -4,6 +4,7 @@ import email.message
 import email.parser
 import email.policy
 import json
+from typing import Unpack
 
 import pytest
 
@@ -665,3 +666,45 @@ def test_a_dropped_message_is_not_reported(caplog: pytest.LogCaptureFixture) -> 
 def test_a_message_without_a_sender_is_forwarded_unreported(caplog: pytest.LogCaptureFixture) -> None:
     """With no readable From domain there is nothing to report."""
     assert reported_rules("AWS Support Team", "GRAY", caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "outcome"), [(forwarder.SES_V2_MAX_MESSAGE_BYTES, "forwarded"), (10, "too_large")]
+)
+def test_a_failing_spam_rule_neither_stops_nor_repeats_the_forward(
+    limit: int, outcome: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A rule that raises is logged by type only, and the message is sent exactly once."""
+
+    def fail(display_name: str, domain: str, receipt: forwarder.Receipt) -> list[forwarder.SpamRule]:
+        """Stand in for a broken rule whose error text holds the sender."""
+        raise RuntimeError(f"{display_name} {domain} {receipt}")
+
+    monkeypatch.setattr(forwarder, "matching_spam_rules", fail)
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", message_from("AWS Support Team <notice@example.com>"))
+
+    assert harness.run(make_event())["outcome"] == outcome
+    assert len(harness.ses.requests) == 1
+    lines: list[dict[str, object]] = [json.loads(record.getMessage()) for record in caplog.records]
+    assert [line for line in lines if line["event"] == "spam_rules_failed"] == [{"event": "spam_rules_failed", "error": "RuntimeError"}]
+
+
+@pytest.mark.parametrize("limit", [forwarder.SES_V2_MAX_MESSAGE_BYTES, 10])
+def test_spam_rules_are_evaluated_before_the_send(
+    limit: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The rule is already reported when the send is attempted."""
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", message_from("AWS Support Team <notice@example.com>"))
+    reported_at_send: list[int] = []
+    send_email = harness.ses.send_email
+
+    def record_then_send(**request: Unpack[forwarder.SendEmailRequest]) -> forwarder.SendEmailOutput:
+        """Note how many rules were reported, then send."""
+        reported_at_send.append(len(spam_reports(caplog)))
+        return send_email(**request)
+
+    monkeypatch.setattr(harness.ses, "send_email", record_then_send)
+    harness.run(make_event())
+    assert reported_at_send == [1]
