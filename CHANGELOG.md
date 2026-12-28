@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.109.0
+
+Targets 2.109.0.
+
+### `tenant-foundation`: opt-in tenant-access role confined to one org
+
+**No plan change** for an existing consumer (PLAT-244). The new `tenant_access_role` input, `null` by
+default, creates `<product>-<environment>-tenant-access`. The roles in `trusted_role_names` may assume
+it, and only with the session tag `org_id` and no other tag. It then reaches only that org's items in
+`table_arns`, its objects under `<org_prefix><org_id>/` in each bucket, its own KEKs (read only), and
+`kms:Decrypt` on the pooled key under its own `org_id` and the product's encryption context.
+
+`org_prefix` is set per bucket and defaults to `orgs/`; Flagvane's snapshots use `snapshots/v1/`.
+`read_only = true` drops the item and object writes. New outputs: `tenant_access_role_arn` and
+`tenant_access_role_name`.
+
 ## 2.108.0
 
 Targets 2.108.0.
@@ -43,20 +59,9 @@ ARN directly. Flagvane can then drop its `format("%s", ...)` workaround.
 
 ## 2.106.0
 
-Targets 2.106.0.
-
-### `http-api`: switch `identity_jwt` on without replacing the protected routes
-
-**No plan change** for an existing consumer (PLAT-989). Setting `identity_jwt` moved every
-`require_identity_jwt` route from `aws_apigatewayv2_route.this` to
-`aws_apigatewayv2_route.identity_jwt`, so Terraform destroyed the protected routes before it created
-the authorizer, and a failed authorizer left them deleted. The new
-`stable_identity_jwt_route_addresses` input, `bool` defaulting to `false`, keeps those routes at
-`aws_apigatewayv2_route.identity_jwt` while `identity_jwt` is null, with the authorization they
-already have, so the later switch is an in-place update.
-
-An existing API that opts in adds one root `moved` block per marked route key in the same apply; the
-module README shows it. Without the blocks, opting in replaces those routes once.
+`http-api`: the new `stable_identity_jwt_route_addresses` input, `false` by default, keeps protected
+routes at one address so setting `identity_jwt` later is an in-place update (PLAT-989). No plan change;
+an existing API that opts in adds one root `moved` block per marked route key, shown in the module README.
 
 ## 2.105.0
 

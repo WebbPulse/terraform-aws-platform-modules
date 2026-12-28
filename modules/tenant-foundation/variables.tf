@@ -98,3 +98,63 @@ variable "key_service_role_names" {
     error_message = "Every key_service_role_names entry must be an IAM role name, 1 to 64 characters, not an ARN."
   }
 }
+
+variable "tenant_access_role" {
+  description = <<-EOT
+    The tenant-access role, <product>-<environment>-tenant-access, whose every grant is confined to
+    the org in its session tag org_id. Null, the default, creates no role.
+
+    - trusted_role_names: names of the roles in this account that may assume it. Naming a role here
+      is the whole grant; it needs no sts policy of its own. Each must pass org_id, a 26 character
+      ULID, and no other session tag.
+    - table_arns: DynamoDB tables whose partition key, and every index partition key, leads with
+      "<org_id>#". Leave out any table keyed another way: the role is denied all of its items. The
+      key store is always granted, read only, and must not be listed.
+    - buckets: S3 buckets holding per-org objects, by any label. org_prefix is what comes before
+      "<org_id>/" in the key. pooled_key_encrypted is for a bucket using SSE-KMS with the pooled key
+      and an S3 Bucket Key.
+    - read_only: drops the item and object writes.
+  EOT
+
+  type = object({
+    trusted_role_names = list(string)
+    table_arns         = optional(list(string), [])
+    buckets = optional(map(object({
+      bucket_arn           = string
+      org_prefix           = optional(string, "orgs/")
+      pooled_key_encrypted = optional(bool, false)
+    })), {})
+    read_only = optional(bool, false)
+  })
+  default = null
+
+  validation {
+    condition     = var.tenant_access_role == null || length(try(var.tenant_access_role.trusted_role_names, [])) > 0
+    error_message = "tenant_access_role.trusted_role_names must name at least one role."
+  }
+
+  validation {
+    condition     = alltrue([for name in try(var.tenant_access_role.trusted_role_names, []) : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", name))])
+    error_message = "Every tenant_access_role.trusted_role_names entry must be an IAM role name, 1 to 64 characters, not an ARN."
+  }
+
+  validation {
+    condition     = alltrue([for arn in try(var.tenant_access_role.table_arns, []) : can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]+$", arn))])
+    error_message = "Every tenant_access_role.table_arns entry must be one DynamoDB table ARN, with no wildcard and no index."
+  }
+
+  validation {
+    condition     = alltrue([for arn in try(var.tenant_access_role.table_arns, []) : arn != local.key_store_table_arn])
+    error_message = "tenant_access_role.table_arns must not list the key store: the role already reads its own org's KEKs and must never write them."
+  }
+
+  validation {
+    condition     = alltrue([for bucket in try(var.tenant_access_role.buckets, {}) : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", bucket.bucket_arn))])
+    error_message = "Every tenant_access_role.buckets bucket_arn must be one S3 bucket ARN, with no wildcard and no key."
+  }
+
+  validation {
+    condition     = alltrue([for bucket in try(var.tenant_access_role.buckets, {}) : can(regex("^([A-Za-z0-9_.=-]+/)+$", bucket.org_prefix))])
+    error_message = "Every tenant_access_role.buckets org_prefix must be a literal key prefix ending with / and not starting with one, for example \"orgs/\" or \"snapshots/v1/\"."
+  }
+}

@@ -29,6 +29,27 @@ resource "aws_iam_role" "api" {
   assume_role_policy = data.aws_iam_policy_document.lambda_trust.json
 }
 
+resource "aws_dynamodb_table" "items" {
+  name         = "example-staging-items"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+  range_key    = "sk"
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+
+  attribute {
+    name = "sk"
+    type = "S"
+  }
+}
+
+resource "aws_s3_bucket" "exports" {
+  bucket = "example-staging-exports"
+}
+
 module "tenant_foundation" {
   source = "../../modules/tenant-foundation"
 
@@ -38,6 +59,17 @@ module "tenant_foundation" {
   service_role_names     = [aws_iam_role.api.name]
   key_service_role_names = [aws_iam_role.api.name]
   api_base_url           = "https://api.staging.example.com"
+
+  tenant_access_role = {
+    trusted_role_names = [aws_iam_role.api.name]
+    table_arns         = [aws_dynamodb_table.items.arn]
+    buckets = {
+      exports = {
+        bucket_arn = aws_s3_bucket.exports.arn
+        org_prefix = "exports/v1/"
+      }
+    }
+  }
 }
 
 output "stripe_webhook_url" {
@@ -58,4 +90,9 @@ output "pooled_key_arn" {
 output "key_store_table_name" {
   description = "Key-store table holding the wrapped KEK of each org."
   value       = module.tenant_foundation.key_store_table_name
+}
+
+output "tenant_access_role_arn" {
+  description = "Role the API assumes, tagged with org_id, to reach one org's data."
+  value       = module.tenant_foundation.tenant_access_role_arn
 }
