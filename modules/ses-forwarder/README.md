@@ -146,6 +146,23 @@ edit.
 Only the header block is rewritten. The body is passed through byte for byte, so multipart
 structure, encodings and attachments are never re-encoded.
 
+## Spam rules (report only)
+
+SES's verdicts miss phishing that authenticates as its own domain. Three rules look for it in every
+message that is forwarded, and **hold nothing**: a match writes one `spam_rule_would_hold` line per rule,
+carrying only `rule` and `sender_domain`, and the message is forwarded as usual.
+
+| Rule | Matches |
+| --- | --- |
+| `brand_impersonation` | The From display name claims Amazon, AWS, GitHub, Google or Microsoft, and the From domain is not one of that brand's domains or a subdomain |
+| `brand_impersonation_no_dmarc` | The same, and the From domain has no usable DMARC record (SES verdict `GRAY`); logged as well as `brand_impersonation` |
+| `rotating_prefix_domain` | A label of the From domain before the last has a `try`, `use` or `meet` prefix or a `works` suffix, with at least five other characters |
+
+`rotating_prefix_domain` also matches legitimate companies, and one message cannot show that a domain
+rotates, so it is a signal to read and not one to enforce alone. The brands and their domains are
+`BRANDS` in `forwarder.py`. A brand's regional domains, such as `amazon.co.uk`, are not listed and are
+reported.
+
 ## Attribution
 
 The header rewrite is a Python port of `processMessage` from
@@ -200,7 +217,7 @@ sending a notice for an oversized message.
   private but not secret. It is limited to 4 KB.
 - Each message writes one JSON line: `forward_sent`, `forward_dropped` (with the failed verdicts),
   `forward_unrouted` or `forward_too_large`, plus `forward_spam_excused` before a trusted sender's
-  spam `FAIL` is forwarded. A metric filter on `forward_dropped` is the cheap way
+  spam `FAIL` is forwarded and `spam_rule_would_hold` after a message a spam rule matched. A metric filter on `forward_dropped` is the cheap way
   to watch what the verdicts are discarding.
 - The pytest suite lives in `test/` and runs in CI when this module is affected:
   `uvx --python 3.13 pytest -q -p no:cacheprovider test` from the module directory.

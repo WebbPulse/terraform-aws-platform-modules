@@ -3,7 +3,8 @@
 SES receiving writes the raw message to S3 and then invokes this function. The
 function drops anything SES judged spam, a virus or a DMARC failure, except
 that a spam verdict is excused for a DMARC-authenticated sender on a configured
-trusted domain. It maps each receipt recipient to its destinations through a routing document read from SSM,
+trusted domain. Spam rules log what they would hold and hold nothing. It maps each
+receipt recipient to its destinations through a routing document read from SSM,
 rewrites the headers so the forward is sent from a verified address on the
 forwarding domain, and sends it with SES v2 raw content.
 
@@ -25,6 +26,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Literal, NotRequired, Protocol, Self, TypedDict, Unpack, runtime_checkable
 
@@ -34,6 +36,7 @@ logger.setLevel(logging.INFO)
 type VerdictName = Literal["spamVerdict", "virusVerdict", "dmarcVerdict"]
 type ReceiptVerdictName = Literal["spamVerdict", "virusVerdict", "spfVerdict", "dkimVerdict", "dmarcVerdict"]
 type Outcome = Literal["dropped", "store_only", "unrouted", "forwarded", "too_large"]
+type SpamRule = Literal["brand_impersonation", "brand_impersonation_no_dmarc", "rotating_prefix_domain"]
 
 CommonHeaders = TypedDict("CommonHeaders", {"from": list[str]}, total=False)
 
@@ -42,6 +45,31 @@ DROPPED_HEADERS: frozenset[str] = frozenset({"from", "return-path", "sender", "m
 SES_V2_MAX_MESSAGE_BYTES: int = 40 * 1024 * 1024
 MAX_DESTINATIONS_PER_SEND: int = 50
 ADDRESS_RE: re.Pattern[str] = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ROTATING_LABEL_RE: re.Pattern[str] = re.compile(r"(?:try|use|meet)[a-z0-9-]{5,}|[a-z0-9-]{5,}works")
+
+
+@dataclasses.dataclass(frozen=True)
+class Brand:
+    """A brand that phishing mail claims to be, and the domains it really sends from.
+
+    Attributes:
+        claim: Pattern found in a casefolded display name that claims the brand.
+        domains: Lowercased domains the brand sends from; subdomains count too.
+    """
+
+    claim: re.Pattern[str]
+    domains: tuple[str, ...]
+
+
+BRANDS: tuple[Brand, ...] = (
+    Brand(
+        claim=re.compile(r"amazon|\baws\b"),
+        domains=("amazon.com", "aws.com", "amazonaws.com", "amazonses.com", "registrar.amazon", "marketplace.aws"),
+    ),
+    Brand(claim=re.compile(r"github"), domains=("github.com",)),
+    Brand(claim=re.compile(r"google"), domains=("google.com",)),
+    Brand(claim=re.compile(r"microsoft"), domains=("microsoft.com",)),
+)
 
 
 class Verdict(TypedDict):
@@ -660,6 +688,72 @@ def original_sender(header_block: bytes) -> tuple[str, str]:
     return first.display_name or "", first.addr_spec or ""
 
 
+def impersonates_brand(display_name: str, domain: str) -> bool:
+    """Whether a display name claims a brand that does not send from the domain.
+
+    Args:
+        display_name: The decoded display name of the From header.
+        domain: The lowercased From domain.
+
+    Returns:
+        True when any claimed brand does not own the domain or a parent of it.
+    """
+    name = unicodedata.normalize("NFKC", display_name).casefold()
+    return any(brand.claim.search(name) and not domain_is_trusted(domain, brand.domains) for brand in BRANDS)
+
+
+def has_rotating_label(domain: str) -> bool:
+    """Whether a domain is named like the throwaway domains cold mail campaigns rotate through.
+
+    Args:
+        domain: The lowercased From domain.
+
+    Returns:
+        True when a label before the last starts with try, use or meet, or ends in works.
+    """
+    return any(ROTATING_LABEL_RE.fullmatch(label) for label in domain.split(".")[:-1])
+
+
+def matching_spam_rules(display_name: str, domain: str, receipt: Receipt) -> list[SpamRule]:
+    """The spam rules a message matches.
+
+    SES reports a DMARC verdict of GRAY when the From domain has no usable DMARC record.
+
+    Args:
+        display_name: The decoded display name of the From header.
+        domain: The lowercased From domain.
+        receipt: The `receipt` object of the SES event record.
+
+    Returns:
+        The matching rule names, empty when no rule would hold the message.
+    """
+    rules: list[SpamRule] = []
+    if impersonates_brand(display_name, domain):
+        rules.append("brand_impersonation")
+        if verdict_status(receipt, "dmarcVerdict") == "GRAY":
+            rules.append("brand_impersonation_no_dmarc")
+    if has_rotating_label(domain):
+        rules.append("rotating_prefix_domain")
+    return rules
+
+
+def report_spam_rules(header_block: bytes, receipt: Receipt) -> None:
+    """Log each spam rule that would hold a message, without holding it.
+
+    The log line carries only the rule and the From domain, never an address or a name.
+
+    Args:
+        header_block: The header bytes from `split_message`.
+        receipt: The `receipt` object of the SES event record.
+    """
+    name, address = original_sender(header_block)
+    domain = address.rpartition("@")[2].strip().lower().rstrip(".")
+    if not domain:
+        return
+    for rule in matching_spam_rules(name, domain, receipt):
+        log("spam_rule_would_hold", rule=rule, sender_domain=domain)
+
+
 def format_from(display_name: str, address: str) -> str:
     """Format a From header value, quoting the name and RFC 2047 encoding it when it is not ASCII.
 
@@ -863,12 +957,14 @@ def forward(event: SesEvent, config: Config, s3: S3Client, ses: SesClient, ssm: 
         if size <= config.max_message_bytes:
             ids = send(ses, message, destinations, config.configuration_set)
             log("forward_sent", message_id=message_id, recipients=recipients, destinations=len(destinations), size=size, ses_message_ids=ids)
+            report_spam_rules(split_message(raw)[0], receipt)
             return {"disposition": "CONTINUE", "outcome": "forwarded", "ses_message_ids": ids}
         header_block = split_message(raw)[0]
 
     notice = too_large_notice(header_block, size, config.max_message_bytes, location, config.from_address, config.from_label, recipients)
     ids = send(ses, notice, destinations, config.configuration_set)
     log("forward_too_large", message_id=message_id, recipients=recipients, size=size, limit=config.max_message_bytes, location=location, ses_message_ids=ids)
+    report_spam_rules(header_block, receipt)
     return {"disposition": "CONTINUE", "outcome": "too_large", "ses_message_ids": ids}
 
 

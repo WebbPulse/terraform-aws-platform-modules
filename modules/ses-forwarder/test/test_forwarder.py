@@ -515,3 +515,153 @@ def test_config_reads_store_only_addresses() -> None:
 
     assert config.store_only_addresses == ("a-staging@webbpulse.com", "b@example.com")
     assert forwarder.Config.from_env(base).store_only_addresses == ()
+
+
+def message_from(from_header: str) -> bytes:
+    """A minimal message with the given From header.
+
+    Args:
+        from_header: The From header value.
+
+    Returns:
+        The message bytes.
+    """
+    lines = [f"From: {from_header}", "To: tyler@webbpulse.com", "Subject: Private subject", "", "Private body", ""]
+    return "\r\n".join(lines).encode()
+
+
+def spam_reports(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    """The report-only spam rule log lines, parsed.
+
+    Args:
+        caplog: The captured log.
+
+    Returns:
+        One dict per line, in order.
+    """
+    lines: list[dict[str, object]] = [json.loads(record.getMessage()) for record in caplog.records]
+    return [line for line in lines if line["event"] == "spam_rule_would_hold"]
+
+
+def reported_rules(from_header: str, dmarc: str, caplog: pytest.LogCaptureFixture) -> list[object]:
+    """Forward one message and return the rules reported, checking that it was still sent whole.
+
+    Args:
+        from_header: The From header value.
+        dmarc: dmarcVerdict status.
+        caplog: The captured log.
+
+    Returns:
+        The reported rule names, in order.
+    """
+    harness = Harness()
+    raw = message_from(from_header)
+    harness.store("msg-1", raw)
+    result = harness.run(make_event(dmarc=dmarc))
+
+    assert result["outcome"] == "forwarded"
+    assert sent_message(harness) == forwarder.rewrite(raw, FROM_ADDRESS, "webbpulse")
+    return [line["rule"] for line in spam_reports(caplog)]
+
+
+@pytest.mark.parametrize(
+    "from_header",
+    [
+        "AWS Support Team <notice@example.com>",
+        '"Amazon Web Services" <notice@example.com>',
+        "=?utf-8?b?QVdTIFN1cHBvcnQ=?= <notice@example.com>",
+        "=?utf-8?b?77yh77y377yzIFN1cHBvcnQ=?= <notice@example.com>",
+        "GitHub <notice@example.net>",
+        "Google Security <notice@example.net>",
+        "Microsoft account team <notice@example.net>",
+        "AWS Support <notice@amazon.com.example.net>",
+        "AWS Support <notice@notamazon.com>",
+    ],
+)
+def test_a_brand_name_from_another_domain_is_reported_and_forwarded(
+    from_header: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A display name claiming a brand is reported when the From domain is not the brand's."""
+    assert reported_rules(from_header, "PASS", caplog) == ["brand_impersonation"]
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "amazon.com",
+        "aws.com",
+        "sns.amazonaws.com",
+        "amazonses.com",
+        "registrar.amazon",
+        "marketplace.aws",
+        "AMAZON.com",
+    ],
+)
+def test_a_brand_name_from_its_own_domain_is_not_reported(domain: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Amazon's own domains and their subdomains may use its name, whatever the DMARC verdict."""
+    assert reported_rules(f"Amazon Web Services <notice@{domain}>", "GRAY", caplog) == []
+
+
+@pytest.mark.parametrize(
+    "from_header", ["Paws and Claws <notice@example.com>", "Jane Doe <jane@example.com>", "jane@example.com"]
+)
+def test_an_ordinary_sender_without_a_dmarc_policy_is_not_reported(
+    from_header: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing DMARC policy is no signal by itself, and AWS matches only as a whole word."""
+    assert reported_rules(from_header, "GRAY", caplog) == []
+
+
+def test_impersonation_without_a_dmarc_policy_reports_both_rules(caplog: pytest.LogCaptureFixture) -> None:
+    """SES's GRAY verdict, no usable DMARC record, adds the stronger rule."""
+    rules = reported_rules("AWS Support Team <notice@example.com>", "GRAY", caplog)
+    assert rules == ["brand_impersonation", "brand_impersonation_no_dmarc"]
+
+
+@pytest.mark.parametrize(
+    "domain",
+    ["trysomebrand.example", "usesomebrand.co.example", "mail.meetsomebrand.example", "somebrandworks.example"],
+)
+def test_a_rotating_campaign_domain_is_reported(domain: str, caplog: pytest.LogCaptureFixture) -> None:
+    """A try, use or meet prefix, or a works suffix, on any label before the last is reported."""
+    assert reported_rules(f"Jane Doe <jane@{domain}>", "PASS", caplog) == ["rotating_prefix_domain"]
+
+
+@pytest.mark.parametrize(
+    "domain", ["users.example.com", "meetings.example.com", "networks.example.com", "example.meetsomebrand"]
+)
+def test_a_common_word_is_not_a_rotating_campaign_domain(domain: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Short words that happen to share a prefix or suffix, and the last label, do not match."""
+    assert reported_rules(f"Jane Doe <jane@{domain}>", "PASS", caplog) == []
+
+
+def test_a_spam_report_carries_only_the_rule_and_the_domain(caplog: pytest.LogCaptureFixture) -> None:
+    """No address, name, subject, body or message id reaches the report line."""
+    reported_rules("AWS Support Team <notice@example.com>", "PASS", caplog)
+    assert spam_reports(caplog) == [
+        {"event": "spam_rule_would_hold", "rule": "brand_impersonation", "sender_domain": "example.com"}
+    ]
+
+
+def test_an_oversized_message_is_reported_and_its_notice_sent(caplog: pytest.LogCaptureFixture) -> None:
+    """The rules also run for a message that is replaced by a notice."""
+    harness = Harness(max_message_bytes=10)
+    harness.store("msg-1", message_from("AWS Support Team <notice@example.com>"))
+    result = harness.run(make_event())
+
+    assert result["outcome"] == "too_large"
+    assert len(harness.ses.requests) == 1
+    assert [line["rule"] for line in spam_reports(caplog)] == ["brand_impersonation"]
+
+
+def test_a_dropped_message_is_not_reported(caplog: pytest.LogCaptureFixture) -> None:
+    """A message the verdicts already drop is not counted as one the rules would hold."""
+    harness = Harness()
+    harness.store("msg-1", message_from("AWS Support Team <notice@example.com>"))
+    assert harness.run(make_event(dmarc="FAIL"))["outcome"] == "dropped"
+    assert spam_reports(caplog) == []
+
+
+def test_a_message_without_a_sender_is_forwarded_unreported(caplog: pytest.LogCaptureFixture) -> None:
+    """With no readable From domain there is nothing to report."""
+    assert reported_rules("AWS Support Team", "GRAY", caplog) == []

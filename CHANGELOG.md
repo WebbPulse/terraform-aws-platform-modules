@@ -7,6 +7,19 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.110.0
+
+Targets 2.110.0.
+
+### `ses-forwarder`: log what three spam rules would hold
+
+**Plan change** for every consumer (PLAT-1070): the function's code changes in place. No message is held
+or altered. After forwarding, the function logs `spam_rule_would_hold` with only the rule and the From
+domain when a message matches `brand_impersonation` (a display name claims Amazon, AWS, GitHub, Google
+or Microsoft from a domain that is not theirs), `brand_impersonation_no_dmarc` (the same, with no usable
+DMARC record) or `rotating_prefix_domain` (a try, use or meet prefix, or a works suffix). There is no
+new input.
+
 ## 2.109.0
 
 Targets 2.109.0.
@@ -43,19 +56,9 @@ code picks up the new settings, so remove a variable only after the code that re
 
 ## 2.107.0
 
-Targets 2.107.0.
-
-### `ses-identity`: accept a notification topic created in the same plan
-
-**No plan change** for an existing consumer (PLAT-983). The event destination's `count` tested
-`notification_topic_arn` for null, so a topic created in the same plan, whose ARN is not known yet,
-failed with "Invalid count argument". The new `notifications_enabled` input, a nullable `bool`
-defaulting to `null`, decides it instead. Null keeps the old behavior and follows
-`notification_topic_arn`; `true` creates the event destination and needs a topic ARN; `false` creates
-none.
-
-A consumer that creates its topic beside the module sets `notifications_enabled = true` and passes the
-ARN directly. Flagvane can then drop its `format("%s", ...)` workaround.
+`ses-identity`: the new nullable `notifications_enabled` input decides whether the event destination
+exists, so `notification_topic_arn` can name a topic created in the same plan (PLAT-983). No plan
+change; null follows `notification_topic_arn` as before.
 
 ## 2.106.0
 
