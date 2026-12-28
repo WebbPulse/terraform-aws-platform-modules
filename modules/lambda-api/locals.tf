@@ -251,6 +251,49 @@ locals {
     )
   })
 
+  settings_publisher_function_name = coalesce(var.settings_publisher_function_name, "${var.name}-settings")
+
+  settings_publisher_log_group_name = "/aws/lambda/${local.settings_publisher_function_name}"
+
+  settings_publisher_grants = [
+    {
+      Sid      = "PublishVersions"
+      Effect   = "Allow"
+      Action   = ["lambda:GetFunctionConfiguration", "lambda:PublishVersion"]
+      Resource = flatten([for arn in local.deploy_function_arns : [arn, "${arn}:*"]])
+    },
+    {
+      Sid      = "MoveAliases"
+      Effect   = "Allow"
+      Action   = ["lambda:GetAlias", "lambda:UpdateAlias"]
+      Resource = concat(local.deploy_function_arns, flatten([for name, aliases in local.deploy_targets : [for a in aliases : "${local.deploy_function_arn_prefix}${name}:${a}"]]))
+    },
+    {
+      Sid      = "CheckApiVersionHealth"
+      Effect   = "Allow"
+      Action   = ["lambda:InvokeFunction"]
+      Resource = ["${local.deploy_function_arn_prefix}${local.api_function_name}:*"]
+    },
+  ]
+
+  versioned_settings = {
+    for k, f in local.functions : k => {
+      architectures          = var.architectures
+      environment_variables  = f.environment_variables
+      ephemeral_storage_size = f.ephemeral_storage_size
+      handler                = f.handler
+      layers                 = f.layers
+      logging                = [var.log_format, var.application_log_level, var.system_log_level]
+      memory_size            = f.memory_size
+      role                   = aws_iam_role.this[f.role_key].arn
+      runtime                = var.runtime
+      snapstart              = f.snapstart
+      timeout                = f.timeout
+      tracing_mode           = var.tracing_mode
+      vpc_config             = var.vpc_config
+    }
+  }
+
   artifact_partition = data.aws_partition.current.partition
 
   deploy_function_arn_prefix = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:"
