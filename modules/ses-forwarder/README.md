@@ -138,8 +138,9 @@ edit.
 
 | Header | Forward |
 | --- | --- |
-| From | `"<original display name> via <from_label>" <from_address>`; the original address stands in for a missing name, and a non-ASCII name is RFC 2047 encoded |
-| Reply-To | The original From, unless the message already has a Reply-To, which is kept |
+| From | `"<original display name> via <from_label>" <from_address>`; the original address stands in for a missing name, and a non-ASCII name is RFC 2047 encoded. A name sent as raw UTF-8 is read as such, and undecodable bytes become replacement characters |
+| Reply-To | The original From, unless the message already has a Reply-To, which is kept. One with raw non-ASCII bytes is encoded, with the domain in IDNA form. If the address has no ASCII form, there is no Reply-To, and `reply_to_dropped` is logged with only the reason |
+| Any other header with raw non-ASCII bytes | Encoded, so SES only receives ASCII headers |
 | Return-Path, Sender, Message-ID, DKIM-Signature | Removed; SES sets its own Return-Path and Message-ID and signs with the forwarding domain's DKIM |
 | Everything else | Unchanged, in order |
 

@@ -153,6 +153,152 @@ def test_a_non_ascii_display_name_is_encoded(harness: Harness) -> None:
     assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
 
 
+@pytest.mark.parametrize("limit", [forwarder.SES_V2_MAX_MESSAGE_BYTES, 10])
+@pytest.mark.parametrize(
+    ("sender", "name"),
+    [
+        ("Jörg Müller".encode(), "Jörg Müller"),
+        ('"Müller, Jörg"'.encode(), "Müller, Jörg"),
+        ("山田太郎".encode(), "山田太郎"),
+        (b"J\xf6rg", "J\ufffdrg"),
+    ],
+)
+def test_a_raw_non_ascii_from_name_is_forwarded_encoded(sender: bytes, name: str, limit: int) -> None:
+    """Raw UTF-8 survives, undecodable bytes are replaced, and the identity headers sent are ASCII."""
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", b"From: " + sender + b" <joerg@example.com>\r\nSubject: Hello\r\n\r\nBody\r\n")
+    harness.run(make_event())
+
+    raw = sent_message(harness)
+    assert forwarder.split_message(raw)[0].isascii()
+    message = parse(raw)
+    assert message["From"].addresses[0].display_name == f"{name} via webbpulse"
+    assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
+    assert message["Reply-To"].addresses[0].display_name == name
+    assert message["Reply-To"].addresses[0].addr_spec == "joerg@example.com"
+
+
+@pytest.mark.parametrize("limit", [forwarder.SES_V2_MAX_MESSAGE_BYTES, 10])
+def test_a_wrongly_encoded_word_in_the_from_name_is_still_forwarded(limit: int) -> None:
+    """An encoded word whose bytes do not match its charset is forwarded with a replacement character."""
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", message_from("=?utf-8?q?J=F6rg?= <joerg@example.com>"))
+    harness.run(make_event())
+
+    message = parse(sent_message(harness))
+    assert message["From"].addresses[0].display_name == "J\ufffdrg via webbpulse"
+    assert message["Reply-To"].addresses[0].addr_spec == "joerg@example.com"
+
+
+def reply_to_drops(caplog: pytest.LogCaptureFixture) -> list[object]:
+    """The `reply_to_dropped` lines logged so far.
+
+    Args:
+        caplog: The log capture.
+
+    Returns:
+        The parsed lines.
+    """
+    lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == forwarder.logger.name]
+    return [line for line in lines if line["event"] == "reply_to_dropped"]
+
+
+@pytest.mark.parametrize("limit", [forwarder.SES_V2_MAX_MESSAGE_BYTES, 10])
+@pytest.mark.parametrize(
+    ("sender", "reason"),
+    [
+        ("Jörg <jörg@example.com>", "address_not_ascii_encodable"),
+        ("Jörg <info@straße.example>", "address_not_ascii_encodable"),
+        ("Jörg <info@" + "ö" * 80 + ".example>", "address_not_ascii_encodable"),
+        ("Jörg", "no_readable_address"),
+        ("Jörg <jörg>", "no_readable_address"),
+    ],
+)
+def test_a_sender_that_cannot_be_written_in_ascii_gets_no_reply_to(
+    sender: str, reason: str, limit: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The message is forwarded without a Reply-To, and the log gives only the reason."""
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", message_from(sender))
+    harness.run(make_event())
+
+    raw = sent_message(harness)
+    assert forwarder.split_message(raw)[0].isascii()
+    message = parse(raw)
+    assert message["From"].addresses[0].addr_spec == FROM_ADDRESS
+    assert message["Reply-To"] is None
+    assert reply_to_drops(caplog) == [{"event": "reply_to_dropped", "reason": reason}]
+
+
+@pytest.mark.parametrize("limit", [forwarder.SES_V2_MAX_MESSAGE_BYTES, 10])
+def test_an_internationalized_sender_domain_is_replied_to_in_its_idna_form(
+    limit: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A domain with an IDNA form keeps its Reply-To."""
+    harness = Harness(max_message_bytes=limit)
+    harness.store("msg-1", message_from("Jörg <info@müller.example>"))
+    harness.run(make_event())
+
+    message = parse(sent_message(harness))
+    assert message["Reply-To"].addresses[0].addr_spec == "info@xn--mller-kva.example"
+    assert reply_to_drops(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("reply_to", "expected"),
+    [("Büro <office@example.com>", ["office@example.com"]), ("büro@example.com", [])],
+)
+def test_an_existing_raw_non_ascii_reply_to_is_encoded_or_dropped(
+    harness: Harness, reply_to: str, expected: list[str]
+) -> None:
+    """A Reply-To the sender set is never replaced by their From."""
+    harness.store("msg-1", f"Reply-To: {reply_to}\r\n".encode() + message_from("Jane <jane@example.org>"))
+    harness.run(make_event())
+
+    raw = sent_message(harness)
+    assert forwarder.split_message(raw)[0].isascii()
+    assert [each.addr_spec for each in getattr(parse(raw)["Reply-To"], "addresses", ())] == expected
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n"])
+def test_other_raw_non_ascii_headers_are_encoded(harness: Harness, newline: str) -> None:
+    """Raw UTF-8 in any header is encoded; ASCII headers and the body keep their bytes."""
+    lines = [
+        "From: Jane <jane@example.org>",
+        "To: Büro <office@example.com>",
+        "Subject: Grüße aus Köln",
+        "X-Folded: one",
+        "  two",
+        "",
+        "Schöne Grüße",
+        "",
+    ]
+    harness.store("msg-1", newline.join(lines).encode())
+    harness.run(make_event())
+
+    raw = sent_message(harness)
+    header_block, rest = forwarder.split_message(raw)
+    assert header_block.isascii()
+    assert parse(raw)["Subject"] == "Grüße aus Köln"
+    assert parse(raw)["To"].addresses[0].display_name == "Büro"
+    assert f"X-Folded: one{newline}  two{newline}".encode() in header_block
+    assert rest == f"{newline}Schöne Grüße{newline}".encode()
+
+
+@pytest.mark.parametrize("header", ["From", "Reply-To", "Subject", "To", "X-Other"])
+def test_an_encoded_line_break_cannot_add_a_header(harness: Harness, header: str) -> None:
+    """A line break hidden in an encoded word stays inside its header when that header is encoded again."""
+    value = "ö =?utf-8?q?a=0D=0ABcc:_x@example.com=0D=0A?= <jane@example.org>"
+    sender = b"" if header == "From" else b"From: Jane <jane@example.org>\r\n"
+    harness.store("msg-1", sender + f"{header}: {value}\r\n\r\nBody\r\n".encode())
+    harness.run(make_event())
+
+    header_block, _ = forwarder.split_message(sent_message(harness))
+    assert header_block.isascii()
+    names = {forwarder.field_name(field) for field in forwarder.header_fields(header_block)}
+    assert names <= {"from", "reply-to", header.lower()}
+
+
 def test_a_sender_without_a_display_name_uses_the_address(harness: Harness) -> None:
     """A bare address becomes the display name."""
     harness.store("msg-1", load("no_display_name.eml"))

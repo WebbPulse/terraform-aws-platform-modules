@@ -7,6 +7,19 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.112.0
+
+Targets 2.112.0.
+
+### `ses-forwarder`: forward mail whose From name is raw UTF-8
+
+**Plan change** for every consumer (PLAT-1074): the function's code changes in place. A From display name
+sent as raw UTF-8, or in an encoded word that does not match its charset, raised `UnicodeEncodeError`, so
+the message stayed in the inbound bucket and was never forwarded. The name is now read as UTF-8, with
+replacement characters for bytes that are not, and encoded. Every other header holding raw non-ASCII
+bytes is encoded too. A Reply-To whose address has no ASCII form is left out, and `reply_to_dropped` is
+logged with only the reason. There is no new input.
+
 ## 2.111.0
 
 Targets 2.111.0.
@@ -37,19 +50,8 @@ fails logs `spam_rules_failed` and the message is still forwarded. There is no n
 
 ## 2.109.0
 
-Targets 2.109.0.
-
-### `tenant-foundation`: opt-in tenant-access role confined to one org
-
-**No plan change** for an existing consumer (PLAT-244). The new `tenant_access_role` input, `null` by
-default, creates `<product>-<environment>-tenant-access`. The roles in `trusted_role_names` may assume
-it, and only with the session tag `org_id` and no other tag. It then reaches only that org's items in
-`table_arns`, its objects under `<org_prefix><org_id>/` in each bucket, its own KEKs (read only), and
-`kms:Decrypt` on the pooled key under its own `org_id` and the product's encryption context.
-
-`org_prefix` is set per bucket and defaults to `orgs/`; Flagvane's snapshots use `snapshots/v1/`.
-`read_only = true` drops the item and object writes. New outputs: `tenant_access_role_arn` and
-`tenant_access_role_name`.
+`tenant-foundation`: the new `tenant_access_role` input, `null` by default, creates a role confined to one
+org by its `org_id` session tag, with matching name and ARN outputs (PLAT-244). No plan change.
 
 ## 2.108.0
 

@@ -15,6 +15,7 @@ untouched, so multipart structure and attachments are never re-encoded.
 """
 
 import dataclasses
+import email.errors
 import email.headerregistry
 import email.message
 import email.parser
@@ -665,6 +666,50 @@ def field_value(field: bytes) -> bytes:
     return field.partition(b":")[2].lstrip(b" \t").rstrip(b"\r\n")
 
 
+def parse_headers(header_block: bytes) -> email.message.EmailMessage:
+    """Parse a header block, reading raw non-ASCII bytes as UTF-8.
+
+    Args:
+        header_block: The header bytes from `split_message`.
+
+    Returns:
+        A message holding only the headers; bytes that are not UTF-8 become replacement characters.
+    """
+    text = header_block.decode("utf-8", "replace")
+    return email.parser.Parser(policy=email.policy.default).parsestr(text, headersonly=True)
+
+
+def encodable(text: str) -> str:
+    """Text with each lone surrogate, left by a wrongly encoded word, replaced by U+FFFD.
+
+    Args:
+        text: Text decoded from a header.
+
+    Returns:
+        Text that always encodes as UTF-8.
+    """
+    return re.sub("[\ud800-\udfff]", "\ufffd", text)
+
+
+def from_addresses(header_block: bytes) -> list[tuple[str, str]]:
+    """Display name and address of each mailbox in the message's From, decoded.
+
+    Args:
+        header_block: The header bytes from `split_message`.
+
+    Returns:
+        A list of display name and address pairs, empty when From could not be read.
+    """
+    addresses: tuple[email.headerregistry.Address, ...] = ()
+    try:
+        header: object = parse_headers(header_block)["From"]
+        if isinstance(header, email.headerregistry.AddressHeader):
+            addresses = header.addresses
+    except (IndexError, ValueError):
+        addresses = ()
+    return [(encodable(each.display_name or ""), encodable(each.addr_spec or "")) for each in addresses]
+
+
 def original_sender(header_block: bytes) -> tuple[str, str]:
     """Display name and address of the message's From, decoded.
 
@@ -674,18 +719,7 @@ def original_sender(header_block: bytes) -> tuple[str, str]:
     Returns:
         A tuple of display name and address; either is empty when it could not be read.
     """
-    parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(header_block + b"\n")
-    addresses: tuple[email.headerregistry.Address, ...] = ()
-    try:
-        header: object = parsed["From"]
-        if isinstance(header, email.headerregistry.AddressHeader):
-            addresses = header.addresses
-    except (IndexError, ValueError):
-        addresses = ()
-    if not addresses:
-        return "", ""
-    first = addresses[0]
-    return first.display_name or "", first.addr_spec or ""
+    return next(iter(from_addresses(header_block)), ("", ""))
 
 
 def impersonates_brand(display_name: str, domain: str) -> bool:
@@ -790,12 +824,88 @@ def forwarded_display_name(name: str, address: str, label: str) -> str:
     return f"{who} via {label}"
 
 
+def ascii_address(address: str) -> str | None:
+    """An address in the ASCII form SES accepts, with an internationalized domain in IDNA form.
+
+    Args:
+        address: The decoded address.
+
+    Returns:
+        The ASCII address, or None when the local part is not ASCII or the domain has no IDNA form
+        that decodes back to it.
+    """
+    if address.isascii():
+        return address
+    local, _, domain = address.rpartition("@")
+    if not local.isascii():
+        return None
+    try:
+        encoded = domain.encode("idna")
+        if encoded.decode("idna") != unicodedata.normalize("NFC", domain).lower():
+            return None
+    except UnicodeError:
+        return None
+    return f"{local}@{encoded.decode('ascii')}"
+
+
+def reply_to_value(original: bytes) -> bytes | None:
+    """The Reply-To value that sends replies to the mailboxes in an address header.
+
+    An ASCII value is kept byte for byte. One that cannot be written in ASCII is left out, and
+    `reply_to_dropped` is logged with only the reason.
+
+    Args:
+        original: Raw value of the received From or Reply-To.
+
+    Returns:
+        An ASCII header value, or None when there is no Reply-To to send.
+    """
+    if original.isascii():
+        return original or None
+    mailboxes = [(name, address) for name, address in from_addresses(b"From: " + original + b"\n") if "@" in address]
+    if not mailboxes:
+        log("reply_to_dropped", reason="no_readable_address")
+        return None
+    values: list[str] = []
+    for name, address in mailboxes:
+        encoded = ascii_address(address)
+        if encoded is None:
+            log("reply_to_dropped", reason="address_not_ascii_encodable")
+            return None
+        display_name = " ".join(name.split())
+        values.append(format_from(display_name, encoded) if display_name else encoded)
+    return ", ".join(values).encode("ascii")
+
+
+def ascii_field(field: bytes, newline: bytes) -> bytes:
+    """A raw header field with non-ASCII text encoded, or the same bytes when it is already ASCII.
+
+    Args:
+        field: One raw field from `header_fields`.
+        newline: The message's line ending.
+
+    Returns:
+        One ASCII header field. Text that cannot be encoded has question marks in its place.
+    """
+    if field.isascii():
+        return field
+    try:
+        policy = email.policy.default.clone(linesep=newline.decode("ascii"))
+        folded = "".join(policy.fold(name, value) for name, value in parse_headers(field).items()).encode("ascii")
+        if len(header_fields(folded)) == 1:
+            return folded
+    except (email.errors.MessageError, IndexError, ValueError):
+        pass
+    return field.decode("utf-8", "replace").encode("ascii", "replace")
+
+
 def rewrite(raw: bytes, from_address: str, from_label: str) -> bytes:
     """Rewrite a received message's headers so the forward passes SPF and DMARC.
 
     From becomes `"<original name> via <label>" <from_address>`; the original From becomes
     Reply-To unless the message already has one; Return-Path, Sender, Message-ID and every
-    DKIM-Signature are removed. The body is passed through byte for byte.
+    DKIM-Signature are removed. Headers holding raw non-ASCII bytes are encoded, and a Reply-To that
+    cannot be is left out. The body is passed through byte for byte.
 
     Args:
         raw: The received message bytes.
@@ -811,16 +921,22 @@ def rewrite(raw: bytes, from_address: str, from_label: str) -> bytes:
     names = [field_name(field) for field in fields]
 
     original_from = next((field_value(f) for f, n in zip(fields, names) if n == "from"), b"")
-    has_reply_to = "reply-to" in names
+    original_reply_to = next((field_value(f) for f, n in zip(fields, names) if n == "reply-to"), None)
     name, address = original_sender(header_block)
 
-    kept = [field for field, n in zip(fields, names) if n not in DROPPED_HEADERS]
+    kept = [
+        ascii_field(field, newline)
+        for field, n in zip(fields, names)
+        if n not in DROPPED_HEADERS and (n != "reply-to" or field.isascii())
+    ]
     if kept and not kept[-1].endswith(b"\n"):
         kept[-1] += newline
     new_from = format_from(forwarded_display_name(name, address, from_label), from_address)
     kept.append(b"From: " + new_from.encode("utf-8") + newline)
-    if original_from and not has_reply_to:
-        kept.append(b"Reply-To: " + original_from + newline)
+    if original_reply_to is None or not original_reply_to.isascii():
+        reply_to = reply_to_value(original_from if original_reply_to is None else original_reply_to)
+        if reply_to:
+            kept.append(b"Reply-To: " + reply_to + newline)
 
     if not rest:
         rest = newline
@@ -850,15 +966,17 @@ def too_large_notice(
     Returns:
         The notice as raw message bytes.
     """
-    original = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw_header_block + b"\n")
+    original = parse_headers(raw_header_block)
     subject = str(original.get("Subject", "") or "(no subject)")
     sender_raw = str(original.get("From", "") or "")
     name, address = original_sender(raw_header_block)
 
     notice = email.message.EmailMessage()
     notice["From"] = format_from(forwarded_display_name(name, address, from_label), from_address)
-    if sender_raw:
-        notice["Reply-To"] = sender_raw
+    raw_from = next((field_value(f) for f in header_fields(raw_header_block) if field_name(f) == "from"), b"")
+    reply_to = reply_to_value(raw_from)
+    if reply_to:
+        notice["Reply-To"] = sender_raw if raw_from.isascii() else reply_to.decode("ascii")
     notice["To"] = ", ".join(recipients)
     notice["Subject"] = f"[Too large to forward] {subject}"
     notice["Date"] = email.utils.formatdate(localtime=False)
