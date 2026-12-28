@@ -247,8 +247,8 @@ run "no_redirect_marker_keeps_the_permanent_redirect" {
   }
 
   assert {
-    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "=1'") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "cache-control")
-    error_message = "Without a marker the redirect must stay the same 301, with an unmarked query and no new header."
+    condition     = strcontains(aws_cloudfront_function.viewer_request[0].code, "statusCode: 301") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "=1'") && strcontains(aws_cloudfront_function.viewer_request[0].code, "'cache-control': { value: 'max-age=300' }") && !strcontains(aws_cloudfront_function.viewer_request[0].code, "no-store")
+    error_message = "Without a marker the redirect must stay a 301 with an unmarked query, cached for five minutes so a browser cannot keep it indefinitely."
   }
 }
 

@@ -7,6 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.111.0
+
+Targets 2.111.0.
+
+### `spa-frontend`: cache the canonical redirect for five minutes
+
+The canonical-host 301 now sends `Cache-Control: max-age=300` (PLAT-976). It sent none, so a browser
+could keep it indefinitely and loop between two hosts once a product switched its canonical host, as
+CarModPicker's did (CAR-189).
+
+**Plan change:** the CloudFront function code updates in place for each consumer whose
+`viewer_request_function` has a `www` or `apex` canonical host, or the `staging-access-gate` function
+where a gate wraps the handler. Status and Location are unchanged. A consumer with `redirect_marker`
+set, or with `canonical_host = "none"`, sees no change.
+
 ## 2.109.0
 
 Targets 2.109.0.
@@ -43,19 +58,8 @@ code picks up the new settings, so remove a variable only after the code that re
 
 ## 2.107.0
 
-Targets 2.107.0.
-
-### `ses-identity`: accept a notification topic created in the same plan
-
-**No plan change** for an existing consumer (PLAT-983). The event destination's `count` tested
-`notification_topic_arn` for null, so a topic created in the same plan, whose ARN is not known yet,
-failed with "Invalid count argument". The new `notifications_enabled` input, a nullable `bool`
-defaulting to `null`, decides it instead. Null keeps the old behavior and follows
-`notification_topic_arn`; `true` creates the event destination and needs a topic ARN; `false` creates
-none.
-
-A consumer that creates its topic beside the module sets `notifications_enabled = true` and passes the
-ARN directly. Flagvane can then drop its `format("%s", ...)` workaround.
+`ses-identity`: the new `notifications_enabled` input, `null` by default, lets a consumer create its
+notification topic in the same plan (PLAT-983). No plan change.
 
 ## 2.106.0
 

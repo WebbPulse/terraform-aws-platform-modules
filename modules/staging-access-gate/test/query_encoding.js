@@ -85,7 +85,7 @@ async function run(gate, ev) {
   r = appHandler(apex('/extension/auth', RAW_QUERYSTRING));
   assert.strictEqual(r.statusCode, 301);
   assert.strictEqual(r.headers.location.value, 'https://www.example.com/extension/auth?' + RAW_QUERY, 'the canonical redirect keeps an encoded query byte for byte');
-  assert.deepStrictEqual(Object.keys(r.headers), ['location'], 'an unmarked redirect gains no header');
+  assert.strictEqual(r.headers['cache-control'].value, 'max-age=300', 'a browser forgets the canonical redirect within minutes');
 
   r = appHandler(apex('/x', { u: { value: 'a%3Ab' } }));
   assert.strictEqual(r.headers.location.value, 'https://www.example.com/x?u=a%3Ab', 'an encoded colon is not encoded again');
