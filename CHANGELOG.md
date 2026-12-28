@@ -22,6 +22,19 @@ CarModPicker's did (CAR-189).
 where a gate wraps the handler. Status and Location are unchanged. A consumer with `redirect_marker`
 set, or with `canonical_host = "none"`, sees no change.
 
+## 2.110.0
+
+Targets 2.110.0.
+
+### `ses-forwarder`: log what three spam rules would hold
+
+**Plan change** for every consumer (PLAT-1070): the function's code changes in place. No message is held
+or altered. Before forwarding, the function logs `spam_rule_would_hold` with only the rule and the From
+domain when a message matches `brand_impersonation` (a display name claims Amazon, AWS, GitHub, Google
+or Microsoft from a domain that is not theirs), `brand_impersonation_no_dmarc` (the same, with no usable
+DMARC record) or `rotating_prefix_domain` (a try, use or meet prefix, or a works suffix). A rule that
+fails logs `spam_rules_failed` and the message is still forwarded. There is no new input.
+
 ## 2.109.0
 
 Targets 2.109.0.
@@ -40,26 +53,14 @@ it, and only with the session tag `org_id` and no other tag. It then reaches onl
 
 ## 2.108.0
 
-Targets 2.108.0.
-
-### `lambda-api`: publish a settings-only change in the apply
-
-**No plan change** for an existing consumer (PLAT-696). Under `ci` delivery Terraform updates
-`$LATEST` only, so a changed environment variable, memory size or timeout did not serve until the
-next deploy published a version. The new `publish_settings_changes` input, `bool` defaulting to
-`false`, makes the apply publish a version and move the aliases itself.
-
-A consumer that opts in gets a `<name>-settings` function with its role, policy and log group, and one
-`aws_lambda_invocation` per function. It publishes only when `$LATEST` holds the code the aliases
-already serve, waits up to five minutes for a running deploy or canary, and checks the API version's
-health before it serves. If it cannot publish, the apply fails and the aliases do not move. The live
-code picks up the new settings, so remove a variable only after the code that reads it is gone.
-`settings_publisher_function_name` overrides the name.
+`lambda-api`: the new `publish_settings_changes` input, `false` by default, makes the apply publish a
+version and move the aliases when only settings changed (PLAT-696). No plan change.
 
 ## 2.107.0
 
-`ses-identity`: the new `notifications_enabled` input, `null` by default, lets a consumer create its
-notification topic in the same plan (PLAT-983). No plan change.
+`ses-identity`: the new nullable `notifications_enabled` input decides whether the event destination
+exists, so `notification_topic_arn` can name a topic created in the same plan (PLAT-983). No plan
+change; null follows `notification_topic_arn` as before.
 
 ## 2.106.0
 
