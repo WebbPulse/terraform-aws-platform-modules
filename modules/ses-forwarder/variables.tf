@@ -69,7 +69,7 @@ variable "sending_identity" {
 }
 
 variable "default_destinations" {
-  description = "Seed for the routing document's default: where mail for a recipient no route matches is forwarded, normally the personal Gmail. Empty drops unmatched mail. Read once at create; the parameter is edited in place after that."
+  description = "Seed for the routing document's default: where mail for a recipient no route matches is forwarded, normally the operator inbox. Empty drops unmatched mail. Read once at create; the parameter is edited in place after that."
   type        = list(string)
 
   validation {
@@ -85,7 +85,7 @@ variable "routes" {
 
   validation {
     condition     = alltrue([for key in keys(var.routes) : can(regex("^([^@\\s]+)?@[^@\\s]+\\.[^@\\s]+$", key))])
-    error_message = "Each routes key must be an address (tyler@example.com) or a catch-all domain (@example.com)."
+    error_message = "Each routes key must be an address (support@example.com) or a catch-all domain (@example.com)."
   }
 
   validation {

@@ -3,7 +3,7 @@
 The Terraform half of the shared multi-tenant interface (Standupless document "Shared multi-tenant
 interface (PLAT-241)"), for one product and environment.
 
-It carries the pooled tenant key and its KEK store (Tyler's pooled-key decision on PLAT-241,
+It carries the pooled tenant key and its KEK store (the pooled-key decision on PLAT-241,
 2026-12-09):
 
 - exactly one symmetric KMS customer-managed key per product and environment,

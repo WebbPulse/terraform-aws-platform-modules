@@ -31,9 +31,9 @@ module "mail_forwarder" {
   from_address = "forwarder@webbpulse.com"
   from_label   = "webbpulse"
 
-  default_destinations = [var.personal_inbox]
+  default_destinations = [var.operator_inbox]
   routes = {
-    "tyler@webbpulse.com" = [var.personal_inbox]
+    "support@webbpulse.com" = [var.operator_inbox]
   }
 
   receipt_rule_arn = "arn:aws:ses:us-west-2:${local.account_id}:receipt-rule-set/inbound:receipt-rule/webbpulse-com"
@@ -73,7 +73,7 @@ resource "aws_ses_receipt_rule" "webbpulse" {
 | `from_address` | Verified address every forward is sent from, for example `forwarder@webbpulse.com` | required |
 | `from_label` | Label in the forwarded From, as in `"Jane Doe via <label>"` | required |
 | `sending_identity` | SES identity (domain or address) `ses:SendRawEmail` is granted on; null is the domain of `from_address` | `null` |
-| `default_destinations` | Seed for the routing default, normally the personal Gmail; empty drops unmatched mail | required |
+| `default_destinations` | Seed for the routing default, normally the operator inbox; empty drops unmatched mail | required |
 | `routes` | Seed for the routes: address or `@domain` to a list of destinations | `{}` |
 | `routes_parameter_name` | SSM parameter holding the routing document; null is `/<name>/forwarder/routes` | `null` |
 | `routes_cache_seconds` | How long a warm function reuses the routing document, 0 to 3600 | `60` |
@@ -108,10 +108,10 @@ The routing document is a JSON `String` parameter:
 ```json
 {
   "routes": {
-    "tyler@webbpulse.com": ["tyler@gmail.com"],
-    "@carmodpicker.com": ["tyler@gmail.com"]
+    "support@webbpulse.com": ["ops@example.com"],
+    "@carmodpicker.com": ["ops@example.com"]
   },
-  "default": ["tyler@gmail.com"]
+  "default": ["ops@example.com"]
 }
 ```
 
