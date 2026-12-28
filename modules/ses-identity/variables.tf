@@ -107,8 +107,15 @@ variable "manage_account_vdm_attributes" {
 }
 
 variable "notification_topic_arn" {
-  description = "Existing SNS topic that bounce, complaint and delivery delay events are published to through a configuration set event destination. Null creates no event destination."
+  description = "Existing SNS topic that bounce, complaint and delivery delay events are published to through a configuration set event destination. Null creates no event destination. Set notifications_enabled to true when the topic is created in the same plan."
   type        = string
+  default     = null
+  nullable    = true
+}
+
+variable "notifications_enabled" {
+  description = "Create the configuration set event destination. Null creates it whenever notification_topic_arn is set, which needs the ARN known at plan time. Set a literal true when the topic is created in the same plan. False creates none."
+  type        = bool
   default     = null
   nullable    = true
 }
