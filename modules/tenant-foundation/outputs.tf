@@ -57,3 +57,13 @@ output "key_service_policy_json" {
   description = "The key-service policy document, rendered, for merging into another document instead of attaching the managed policy."
   value       = local.key_service_policy_json
 }
+
+output "tenant_access_role_arn" {
+  description = "ARN of the tenant-access role, to assume with the session tag org_id. Null when tenant_access_role is null."
+  value       = one(aws_iam_role.tenant_access[*].arn)
+}
+
+output "tenant_access_role_name" {
+  description = "Name of the tenant-access role. Null when tenant_access_role is null."
+  value       = one(aws_iam_role.tenant_access[*].name)
+}

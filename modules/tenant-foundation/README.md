@@ -35,7 +35,19 @@ And the Stripe billing webhook endpoint:
 A product with no Stripe webhook, or one whose signing secret lives elsewhere, sets
 `stripe_webhook_enabled = false` and gets only the pooled key pieces: no reader policy, and every `stripe_webhook_*` output is null.
 
-The tenant-access role and the metering schedules land here in later releases (PLAT-244).
+And, only when `tenant_access_role` is set, the tenant-access role, `<product>-<environment>-tenant-access`.
+Its trust policy admits the named roles only, and only with the session tag `org_id` (26 characters)
+and no other tag. Every grant is confined to that org:
+
+- items of `table_arns` and their indexes whose partition key starts `<org_id>#`, through
+  `dynamodb:LeadingKeys`, and read only on the key store. There is no `Scan`;
+- objects under `<org_prefix><org_id>/` in each bucket, and listing of that prefix;
+- `kms:Decrypt` on the pooled key under encryption context `org_id = <org_id>` and
+  `product = <product>`;
+- for buckets marked `pooled_key_encrypted`, S3's own use of the pooled key, bound to
+  `kms:ViaService` and the bucket ARN.
+
+Metering schedules are not part of the module: each product schedules its own reporter Lambdas.
 
 Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/tenant-foundation`.
 
@@ -44,7 +56,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ten
 ```hcl
 module "tenant_foundation" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/tenant-foundation"
-  version = "~> 2.57"
+  version = "~> 2.109"
 
   product     = "flag"
   environment = "staging"
@@ -52,6 +64,17 @@ module "tenant_foundation" {
   service_role_names     = [module.api.role_name]
   key_service_role_names = [module.api.role_name]
   api_base_url           = "https://api.staging.example.com"
+
+  tenant_access_role = {
+    trusted_role_names = [module.api.role_name]
+    table_arns         = [module.dynamodb.table_arns["flags"]]
+    buckets = {
+      snapshots = {
+        bucket_arn = module.snapshots_bucket.bucket_arn
+        org_prefix = "snapshots/v1/"
+      }
+    }
+  }
 }
 ```
 
@@ -76,6 +99,7 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | `api_base_url` | https base URL of the API serving `POST /billing/stripe/webhook`, no trailing slash | `null` |
 | `stripe_webhook_secret_parameter_name` | Overrides the parameter name; must be null when the webhook is off | `null` |
 | `stripe_webhook_enabled` | Creates the reader policy for the signing secret and its attachments; the parameter is the consumer's | `true` |
+| `tenant_access_role` | Creates the tenant-access role: `trusted_role_names`, `table_arns`, `buckets` (`bucket_arn`, `org_prefix` defaulting to `orgs/`, `pooled_key_encrypted`) and `read_only` | `null` |
 | `tags` | Tags on every resource | `{}` |
 
 ## Outputs
@@ -89,6 +113,8 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 | `key_store_table_arn` | ARN of the key-store table |
 | `key_service_policy_arn` | ARN of the key-service policy |
 | `key_service_policy_json` | The key-service policy document |
+| `tenant_access_role_arn` | ARN of the tenant-access role, or null without one |
+| `tenant_access_role_name` | Name of the tenant-access role, or null without one |
 | `stripe_webhook_secret_parameter_name` | Name of the signing secret parameter, or null when the webhook is off |
 | `stripe_webhook_secret_parameter_arn` | ARN of the signing secret parameter, or null when the webhook is off |
 | `stripe_webhook_url` | URL to register with Stripe, or null without `api_base_url` or when the webhook is off |
@@ -97,6 +123,12 @@ op read "op://<Vault>/Stripe webhook staging/password" |
 
 ## Gotchas
 
+- Naming a role in `trusted_role_names` is the whole grant: in one account IAM needs no matching
+  `sts:AssumeRole` policy on the caller. Name a CI role on staging only.
+- List only tables whose partition key and every index partition key lead with `<org_id>#`. The role
+  is denied every item of a table keyed another way.
+- S3 answers 403, not 404, when the role reads an object of its own org that does not exist, because
+  its `s3:ListBucket` holds only for a prefix listing. Do not read that 403 as a broken fence.
 - With an S3 Bucket Key, S3 sends the bucket ARN to KMS as context, never `org_id`, so SSE-KMS alone
   cannot shred one org. Anything that must be shreddable is envelope-encrypted client-side under the
   org's KEK before `PutObject`.
