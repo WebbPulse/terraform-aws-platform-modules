@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Prefix of every name this module derives: the API function <name>-api, a worker <name>-<key>, the roles <name>-api and <name>-worker, the pruner <name>-prune and the warm ping rule <name>-warm-ping. For example carmodpicker-production."
+  description = "Prefix of every name this module derives: the API function <name>-api, a worker <name>-<key>, the roles <name>-api and <name>-worker, the pruner <name>-prune, the settings publisher <name>-settings and the warm ping rule <name>-warm-ping. For example carmodpicker-production."
   type        = string
 
   validation {
@@ -632,6 +632,39 @@ variable "check_live_alias" {
   EOT
   type        = bool
   default     = true
+}
+
+variable "publish_settings_changes" {
+  description = <<-EOT
+    Under code_delivery ci, make an apply that changes a function's settings (environment, memory,
+    timeout, layers, handler, runtime, role, tracing, logging, ephemeral storage, SnapStart or VPC)
+    publish a version and move that function's aliases to it, without a deploy. A small function the
+    module creates does it, once per changed function, and only when $LATEST holds the same code the
+    aliases serve. It waits up to five minutes for a running deploy or traffic shift to finish, and
+    the new API version must answer the warm ping event before the alias moves. When it cannot
+    publish, the apply fails, the aliases stay where they were and the next apply tries again. The
+    code already serving picks up the new settings, so remove a variable only after the code that
+    reads it is gone. Off by default, which creates nothing and changes no plan.
+  EOT
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.publish_settings_changes || var.code_delivery == "ci"
+    error_message = "publish_settings_changes needs code_delivery ci: under terraform delivery every apply already publishes and moves the aliases."
+  }
+}
+
+variable "settings_publisher_function_name" {
+  description = "Name of the settings publisher function and its role. Null for <name>-settings."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.settings_publisher_function_name == null || can(regex("^[A-Za-z0-9_-]{1,64}$", coalesce(var.settings_publisher_function_name, "x")))
+    error_message = "settings_publisher_function_name must be 1 to 64 characters of letters, digits, hyphens and underscores."
+  }
 }
 
 variable "canary_enabled" {

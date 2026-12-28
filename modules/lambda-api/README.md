@@ -80,7 +80,7 @@ function is applied, so a deploy publishing during the apply cannot fail it. Cha
 `artifact` or `bootstrap_package` after the first apply is therefore ignored: it plans no change and
 replaces nothing.
 
-The application's deploy workflow is the only publisher. After the build uploads the zip, it
+The application's deploy workflow is the only publisher, unless `publish_settings_changes` is on. After the build uploads the zip, it
 publishes each function, which takes the new code and the function's current configuration into one
 version, and then moves that function's aliases. The `deploy_targets` output says what to move: a
 map of function name to alias names, `live` first and then any `extra_aliases`.
@@ -117,7 +117,7 @@ older version number.
 
 A plane apply that changes configuration (environment, layers, memory, timeout, VPC) lands on
 `$LATEST` only. The aliases keep serving the old version until the next deploy. After such an apply,
-re-run the app's deploy workflow (`workflow_dispatch`) to publish the new configuration with the
+unless `publish_settings_changes` is on, re-run the app's deploy workflow (`workflow_dispatch`) to publish the new configuration with the
 current code. Until the first deploy, every alias serves `$LATEST`, the bootstrap package.
 
 ### Live alias drift check
@@ -144,8 +144,36 @@ A root's own `terraform test` that loads this module must either override
 `data.aws_lambda_function.api_live` (with `version = "$LATEST"`, for example) or set
 `check_live_alias = false`, because a mocked or unreachable read fails the run there.
 
-The deploy workflow closing the gap itself, by publishing when `$LATEST`'s configuration differs
-from the alias's even with no new code, belongs to the shared deploy workflow (PLAT-276).
+Set `publish_settings_changes = true` to close the gap in the apply itself.
+
+### Publishing settings changes
+
+With `publish_settings_changes = true`, an apply that changes a function's versioned settings
+(environment, memory, timeout, layers, handler, runtime, role, tracing, logging, ephemeral storage,
+SnapStart or VPC) also makes them live, with no deploy run. It is off by default and needs `ci`
+delivery. The module adds a small function, `<name>-settings`, and one `aws_lambda_invocation` per
+function whose trigger is a hash of those settings. For each function whose hash changed, it:
+
+1. compares the code of `$LATEST` with the code each alias serves, and goes on only when they match;
+2. publishes a version, pinned to the code hash and revision it read, and waits for it to be active;
+3. for the API, sends the new version the warm ping event and requires an answer below 400. Workers
+   are not invoked, because that would run their job;
+4. moves the lagging aliases, each pinned to the revision it read.
+
+A deploy that has updated the code but not yet moved the alias, or an alias splitting traffic for a
+canary, is waited out for up to five minutes. After that, or when the new version is unhealthy, the
+apply fails, the aliases stay where they were and the next apply tries again. So code left in
+`$LATEST` by a rollback is never promoted, but a settings change fails to apply until a deploy or
+rollback puts the same code on both. Before the first deploy it does nothing.
+
+- **Order removals.** The code already live gets the new settings, possibly minutes before a release's
+  new code does. Remove or rename a variable only after the code that reads it is gone.
+- **Turning it on** invokes the publisher once per function, so an alias that already lags is brought
+  up to date by that apply.
+- **Canaries.** A settings change moves the alias at once, not through CodeDeploy.
+- **Deploys.** A deploy that publishes before a concurrent apply lands is corrected if the apply sees
+  it. Have the deploy wait for the apply, or keep the e2e live alias check, to cover the rest.
+- The log line and any error name the settings that changed, never their values.
 
 ### Canary deployments
 
@@ -504,7 +532,8 @@ It grants nothing on the pruner, which runs on its own schedule.
 The apply calls `iam:CreateRole`, `iam:PutRolePolicy`, `iam:AttachRolePolicy` and
 `iam:PassRole` (on the roles it creates); `lambda:CreateFunction`, `UpdateFunctionConfiguration`,
 `UpdateFunctionCode` (`terraform` delivery), `PublishVersion`, `CreateAlias`, `UpdateAlias`,
-`AddPermission`, `PutFunctionConcurrency` and `InvokeFunction` (the pruner, `terraform` delivery);
+`AddPermission`, `PutFunctionConcurrency` and `InvokeFunction` (the pruner under `terraform`
+delivery, the settings publisher with `publish_settings_changes`);
 `events:PutRule` and `PutTargets`; `logs:CreateLogGroup` and `PutRetentionPolicy`; with
 `canary_enabled`, `codedeploy:CreateApplication`, `CreateDeploymentGroup` and
 `CreateDeploymentConfig` and `cloudwatch:PutMetricAlarm`; the matching
@@ -669,6 +698,8 @@ entirely, or `warm_ping = false` to turn it off.
 | `system_log_level` | Minimum platform log level, `JSON` only | `null` |
 | `alias_name` | Alias on every function that serves traffic | `"live"` |
 | `check_live_alias` | Warn on plan when the API alias's live version differs from this configuration under `ci` delivery | `true` |
+| `publish_settings_changes` | Publish and move the aliases in the apply when only settings changed; `ci` delivery only | `false` |
+| `settings_publisher_function_name` | Settings publisher function and role name; null for `<name>-settings` | `null` |
 | `canary_enabled` | Shift the API alias to new versions through CodeDeploy, rolling back on alarm; `ci` delivery only | `false` |
 | `canary_steps` | `{ type = "canary" or "linear", percentage, interval_minutes }` | `{ type = "canary", percentage = 10, interval_minutes = 5 }` |
 | `canary_alarm_thresholds` | `{ error_rate_percent, p99_alarm, p99_duration_ms, period_seconds, evaluation_periods }` | `{ 5, true, 10000, 60, 1 }` |
@@ -729,6 +760,8 @@ workers = map(object({
 | `warm_ping_input` | The event the warm ping sends, null when `warm_ping` is off |
 | `pruner_function_name` | Pruner function name, null when `prune_versions` is off |
 | `pruner_log_group_name` | Pruner log group name, null when `prune_versions` is off |
+| `settings_publisher_function_name` | Settings publisher name, null when `publish_settings_changes` is off |
+| `settings_publisher_log_group_name` | Settings publisher log group name, null when `publish_settings_changes` is off |
 
 ## Gotchas
 

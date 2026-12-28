@@ -120,6 +120,16 @@ output "pruner_log_group_name" {
   value       = one(aws_cloudwatch_log_group.pruner[*].name)
 }
 
+output "settings_publisher_function_name" {
+  description = "Name of the settings publisher, null when publish_settings_changes is off."
+  value       = one(aws_lambda_function.settings_publisher[*].function_name)
+}
+
+output "settings_publisher_log_group_name" {
+  description = "Log group of the settings publisher, null when publish_settings_changes is off. Each run logs one line naming the settings that changed, never their values."
+  value       = one(aws_cloudwatch_log_group.settings_publisher[*].name)
+}
+
 output "dynamodb_access_policy_json" {
   description = "The policy each role's dynamodb_access renders, keyed api or worker. A role whose dynamodb_access names no table is absent."
   value       = local.dynamodb_access_policy_json

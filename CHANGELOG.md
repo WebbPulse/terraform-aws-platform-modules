@@ -7,6 +7,24 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.108.0
+
+Targets 2.108.0.
+
+### `lambda-api`: publish a settings-only change in the apply
+
+**No plan change** for an existing consumer (PLAT-696). Under `ci` delivery Terraform updates
+`$LATEST` only, so a changed environment variable, memory size or timeout did not serve until the
+next deploy published a version. The new `publish_settings_changes` input, `bool` defaulting to
+`false`, makes the apply publish a version and move the aliases itself.
+
+A consumer that opts in gets a `<name>-settings` function with its role, policy and log group, and one
+`aws_lambda_invocation` per function. It publishes only when `$LATEST` holds the code the aliases
+already serve, waits up to five minutes for a running deploy or canary, and checks the API version's
+health before it serves. If it cannot publish, the apply fails and the aliases do not move. The live
+code picks up the new settings, so remove a variable only after the code that reads it is gone.
+`settings_publisher_function_name` overrides the name.
+
 ## 2.107.0
 
 Targets 2.107.0.
@@ -42,34 +60,10 @@ module README shows it. Without the blocks, opting in replaces those routes once
 
 ## 2.105.0
 
-Targets 2.105.0.
-
-### `ses-identity`: custom MAIL FROM on by default where the module writes the domain's records
-
-**Plan change** for a domain identity with `create_dkim_records = true` that leaves
-`mail_from_domain` unset (PLAT-959). It now gets `bounce.<domain>` as its custom MAIL FROM, plus the
-MX record (`10 feedback-smtp.<region>.amazonses.com`) and SPF TXT record
-(`v=spf1 include:amazonses.com ~all`) at that name in `dkim_records_zone_id`. SPF then aligns with
-the sending domain, so DMARC no longer rests on DKIM alone. Expect
-`aws_sesv2_email_identity_mail_from_attributes.domain[0]`, `aws_route53_record.mail_from_mx[0]` and
-`aws_route53_record.mail_from_spf[0]` to be added. `behavior_on_mx_failure` stays
-`USE_DEFAULT_VALUE`, so mail keeps flowing on the SES default MAIL FROM until the MX resolves.
-
-- New `mail_from_enabled` (nullable bool). Null turns the custom MAIL FROM on when
-  `mail_from_domain` is set or `create_dkim_records` is true; `false` keeps the SES default.
-- `mail_from_domain` now defaults to `bounce.<domain>` whenever the custom MAIL FROM is on, and must
-  be a subdomain of `domain`.
-- `create_mail_from_records` is now nullable and defaults to following `create_dkim_records`; an
-  explicit `true` or `false` still wins.
-
-**No plan change** for a consumer that already passes `mail_from_domain` and
-`create_mail_from_records` explicitly (Standupless, CarModPicker and Flagvane), for a sender address
-identity, or for a domain whose records the module does not write. A consumer that writes its own MAIL FROM
-records with `create_dkim_records = true` must pass `create_mail_from_records = false`, or move its
-records to `module.<name>.aws_route53_record.mail_from_mx[0]` and `mail_from_spf[0]`.
-
-SES production access is not managed: hashicorp/aws 6.75.0, the newest release allowed under the
-provider freeze, has no resource for it.
+`ses-identity`: a domain identity with `create_dkim_records = true` gets `bounce.<domain>` as its custom
+MAIL FROM by default, with its MX and SPF records (PLAT-959). Plan change for such a consumer that leaves
+`mail_from_domain` unset; one that writes its own MAIL FROM records must pass
+`create_mail_from_records = false`.
 
 ## 2.104.0
 
