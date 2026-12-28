@@ -7,6 +7,22 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.107.0
+
+Targets 2.107.0.
+
+### `ses-identity`: accept a notification topic created in the same plan
+
+**No plan change** for an existing consumer (PLAT-983). The event destination's `count` tested
+`notification_topic_arn` for null, so a topic created in the same plan, whose ARN is not known yet,
+failed with "Invalid count argument". The new `notifications_enabled` input, a nullable `bool`
+defaulting to `null`, decides it instead. Null keeps the old behavior and follows
+`notification_topic_arn`; `true` creates the event destination and needs a topic ARN; `false` creates
+none.
+
+A consumer that creates its topic beside the module sets `notifications_enabled = true` and passes the
+ARN directly. Flagvane can then drop its `format("%s", ...)` workaround.
+
 ## 2.106.0
 
 Targets 2.106.0.
@@ -57,20 +73,9 @@ provider freeze, has no resource for it.
 
 ## 2.104.0
 
-Targets 2.104.0.
-
-### `staging-access-gate`: raising `origin_verify_version` recycles the authorizer
-
-**Plan change** for every consumer (PLAT-994). The authorizer Lambda caches the origin verify value
-for the life of an execution environment, and a rotation changed only the SSM parameter, so warm
-authorizers kept accepting the old value. The function's environment now carries
-`ORIGIN_VERIFY_VERSION`, the number and never the value, and the function is updated only after the
-parameter is written. Raising `origin_verify_version` therefore plans an in-place update of both, and
-Lambda replaces the environments that hold the old value.
-
-On upgrade, expect one in-place update of the authorizer function: the new variable and a docstring
-change in its package. The parameter is not rewritten until `origin_verify_version` is raised. Take
-this release before rotating a leaked value.
+`staging-access-gate`: raising `origin_verify_version` updates the authorizer function in place, so
+warm environments stop accepting the old value (PLAT-994). Plan change for every consumer: one
+in-place update of the function on upgrade. Take this release before rotating a leaked value.
 
 ## 2.103.0
 

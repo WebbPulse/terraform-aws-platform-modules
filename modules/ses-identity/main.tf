@@ -10,6 +10,8 @@ locals {
   create_mail_from_record = local.mail_from_enabled && coalesce(var.create_mail_from_records, var.create_dkim_records)
   feedback_count          = var.domain != null && var.set_feedback_attributes ? 1 : 0
 
+  notifications_enabled = var.notifications_enabled != null ? var.notifications_enabled : var.notification_topic_arn != null
+
   dkim_token_count  = 3
   dkim_record_count = var.domain != null && var.create_dkim_records ? local.dkim_token_count : 0
   dmarc_count       = var.domain != null && var.dmarc_record != null ? 1 : 0
@@ -79,6 +81,11 @@ resource "aws_sesv2_configuration_set" "this" {
       condition     = var.mail_from_domain == null || (var.domain != null && endswith(coalesce(var.mail_from_domain, "unset"), ".${coalesce(var.domain, "unset.invalid")}"))
       error_message = "mail_from_domain must be a subdomain of domain."
     }
+
+    precondition {
+      condition     = var.notifications_enabled != true || var.notification_topic_arn != null
+      error_message = "notifications_enabled needs notification_topic_arn."
+    }
   }
 }
 
@@ -120,7 +127,7 @@ resource "aws_sesv2_email_identity_feedback_attributes" "domain" {
 }
 
 resource "aws_sesv2_configuration_set_event_destination" "notifications" {
-  count = var.notification_topic_arn == null ? 0 : 1
+  count = local.notifications_enabled ? 1 : 0
 
   configuration_set_name = aws_sesv2_configuration_set.this.configuration_set_name
   event_destination_name = var.event_destination_name

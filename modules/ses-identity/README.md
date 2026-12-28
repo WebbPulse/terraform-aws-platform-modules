@@ -54,6 +54,7 @@ resource "aws_iam_role_policy" "api_ses" {
 | `vdm_options_enabled` | Write the configuration set's `vdm_options` block | `false` |
 | `manage_account_vdm_attributes` | Manage the account wide VDM attributes | `false` |
 | `notification_topic_arn` | SNS topic the event destination publishes to; null creates none | `null` |
+| `notifications_enabled` | Event destination on or off; null follows `notification_topic_arn`. Set `true` when the topic is created in the same plan | `null` |
 | `notification_event_types` | Event types sent to that topic | `["BOUNCE", "COMPLAINT", "DELIVERY_DELAY"]` |
 | `event_destination_name` | Name of the created event destination | `"sns-notifications"` |
 | `create_dkim_records` | Write the three Easy DKIM CNAMEs | `false` |
