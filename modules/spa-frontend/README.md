@@ -17,7 +17,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa
 ```hcl
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "~> 1.5"
+  version = "~> 2.0"
 
   name = "example-production-frontend"
 
@@ -208,29 +208,34 @@ security_headers = {
 `~> 2.x` pick up without touching their code. An enforcing CSP that does not list a product's API
 host, its inline bootstrap script or its third-party scripts blanks the page, so the default sends
 `Content-Security-Policy-Report-Only`: browsers log every violation in the console (and to
-`report_uri` when set) and block nothing. The other four headers are safe for a static SPA and are on
-from the first apply. Once a product's console is clean on staging, set
-`content_security_policy.mode = "enforce"`. A later minor will make `enforce` the default once
-every adopter has done so.
+`report_uri` when set) and block nothing. The other headers are on from the first
+apply and are safe for a static SPA that opens no cross-origin popup. Once a product's console is
+clean on staging, set `content_security_policy.mode = "enforce"`. A later minor will make `enforce`
+the default once every adopter has done so.
 
-### Sources each adopter needs
+### Finding the sources a frontend needs
 
-What the adopters load today, from their `index.html` and frontend source. An inline `<script>` in
-`index.html` needs its `'sha256-...'` hash in `script_src`; the browser console prints the expected
-hash in its report-only violation, and the hash changes whenever the script does. Stripe Checkout,
-the Stripe billing portal and OAuth sign-in are full-page navigations and need no source.
+Keep the source list in the product's own Terraform, next to its `module` block, and build it from
+what the frontend loads:
 
-| Adopter | Upgrade effect today | Sources to add before `enforce` |
-| --- | --- | --- |
-| CarModPicker | none: it passes the managed `SecurityHeadersPolicy` as `response_headers_policy_id`, which wins | `script_src`: the Consent Mode inline script hash, `https://accounts.google.com/gsi/client`, `https://pagead2.googlesyndication.com`, `https://*.googlesyndication.com`, `https://*.adtrafficquality.google`, `https://fundingchoicesmessages.google.com`. `connect_src`: the API host (`https://api.carmodpicker.com` in production, `frontend_api_base_url` per env), `https://accounts.google.com/gsi/`, `https://*.google.com`, `https://*.googlesyndication.com`, `https://*.doubleclick.net`, `https://*.adtrafficquality.google`. `frame_src`: `https://accounts.google.com/gsi/`, `https://*.doubleclick.net`, `https://*.googlesyndication.com`, `https://www.google.com`, `https://*.adtrafficquality.google`, `https://fundingchoicesmessages.google.com`. `style_src`: `https://accounts.google.com/gsi/style`. `img_src`: `https:`, because part images come from any retailer host and AdSense creatives from many. |
-| Standupless | none: it passes the managed `SecurityHeadersPolicy`, which wins | `script_src`: the theme and accent inline script hash. `connect_src`: the API host (`https://api.standupless.dev`, `https://api.staging.standupless.dev`) and the uploads bucket host the presigned PUTs go to (`https://<bucket>.s3.<region>.amazonaws.com`). `img_src`: `https://avatars.githubusercontent.com` and the uploads bucket host. `media_src`: the uploads bucket host. |
-| WebbPulse-Terraform | gains the module policy with CSP report-only on every S3 behavior, the shell and `/.well-known/terraform.json` included | `script_src`: the theme inline script hash. `connect_src`: the API host (`https://api.terraform.webbpulse.com`, `https://api.staging.terraform.webbpulse.com`) and the artifact bucket host the configuration upload's presigned PUT goes to. |
-| Portfolio company site | gains the module policy with CSP report-only | none: no inline script and no third-party resource. Check the HSTS gotcha first, because its alias is the `webbpulse.com` apex. |
-| Portfolio frontend | none while it pins `~> 1.1` | `style_src`: `https://fonts.googleapis.com`. `font_src`: `https://fonts.gstatic.com`. `connect_src`: `https://api.portfolio.webbpulse.com`. |
+- **Inline scripts.** An inline `<script>` in `index.html` needs its `'sha256-...'` hash in
+  `script_src`. The browser console prints the expected hash in its report-only violation, and the
+  hash changes whenever the script does.
+- **The API.** A separate API host goes in `connect_src`, with any WebSocket origin. An API served
+  through `api_origin` is same-origin and needs nothing.
+- **Presigned uploads and downloads.** The bucket host goes in `connect_src`, and in `img_src` and
+  `media_src` when the page shows the files.
+- **Third parties.** List each vendor's hosts under every directive it uses. Google sign-in, for
+  example, needs entries in `script_src`, `connect_src`, `frame_src` and `style_src`.
+- **Remote images.** Use named hosts where they are known. A page that shows images from any site
+  needs `https:` in `img_src`.
 
-To move CarModPicker or Standupless onto the module policy, drop `response_headers_policy_id`. The
-managed policy they use sends `X-Frame-Options: SAMEORIGIN` and `X-XSS-Protection` and no CSP; the
-module's sends `DENY`, no `X-XSS-Protection` and the CSP.
+Stripe Checkout, the Stripe billing portal and OAuth sign-in are full-page navigations and need no
+source.
+
+A frontend that still passes the AWS managed `SecurityHeadersPolicy` moves onto the module policy by
+dropping `response_headers_policy_id`. The managed policy sends `X-Frame-Options: SAMEORIGIN` and
+`X-XSS-Protection` and no CSP; the module's sends `DENY`, no `X-XSS-Protection` and the CSP.
 
 ## Same-origin API
 

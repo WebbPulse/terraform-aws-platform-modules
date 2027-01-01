@@ -11,7 +11,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lam
 ```hcl
 module "lambda_api" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
-  version = "~> 1.6"
+  version = "~> 2.0"
 
   function_name = "example-production-api"
   runtime       = "python3.13"

@@ -12,7 +12,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/cod
 ```hcl
 module "codeartifact" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/codeartifact"
-  version = "~> 1.8"
+  version = "~> 2.0"
 
   domain = "example"
 
