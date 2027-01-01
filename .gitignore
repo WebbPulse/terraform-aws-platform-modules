@@ -10,3 +10,4 @@ modules/*/test/gate.unsigned.rendered.js
 .claude/
 .terraform/
 __pycache__/
+node-test-deps/node_modules/

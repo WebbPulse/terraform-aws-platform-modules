@@ -32,7 +32,7 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "npm"
-    directory: "/.github/node-test-deps"
+    directory: "/node-test-deps"
     target-branch: "main"
     schedule:
       interval: "weekly"

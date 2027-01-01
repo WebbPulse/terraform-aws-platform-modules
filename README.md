@@ -78,6 +78,7 @@ application's resources, is in the git history and in `CHANGELOG.md`.
 modules/<name>/         one module per directory: *.tf, README.md, tests, and any runtime code it ships
 examples/<name>-<case>/ consumer examples, validated in CI and shown by the registry
 shared/                 code more than one module packages, such as the identity authorizer Lambda
+node-test-deps/         the npm packages the staging-access-gate node tests load in CI
 versions.tf             the root module; it declares no resources
 .github/scripts/        the CI helpers that pick the affected modules and repoint examples at a checkout
 ```
