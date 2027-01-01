@@ -264,7 +264,7 @@ jobs:
           node-version: "26"
 
       - name: Install the test dependencies
-        run: npm ci --prefix .github/node-test-deps --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix node-test-deps --ignore-scripts --no-audit --no-fund
 
       - name: Render the CloudFront gate function
         working-directory: modules/staging-access-gate
@@ -273,7 +273,7 @@ jobs:
       - name: node test/run.js
         working-directory: modules/staging-access-gate
         env:
-          NODE_PATH: ${{ github.workspace }}/.github/node-test-deps/node_modules
+          NODE_PATH: ${{ github.workspace }}/node-test-deps/node_modules
         run: node test/run.js
 
   python-tests:
