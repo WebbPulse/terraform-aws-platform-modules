@@ -208,10 +208,10 @@ security_headers = {
 `~> 2.x` pick up without touching their code. An enforcing CSP that does not list a product's API
 host, its inline bootstrap script or its third-party scripts blanks the page, so the default sends
 `Content-Security-Policy-Report-Only`: browsers log every violation in the console (and to
-`report_uri` when set) and block nothing. The other headers are on from the
-first apply and are safe for a static SPA that opens no cross-origin popup. Once a product's console is clean on staging, set
-`content_security_policy.mode = "enforce"`. A later minor will make `enforce` the default once
-every adopter has done so.
+`report_uri` when set) and block nothing. The other headers are on from the first
+apply and are safe for a static SPA that opens no cross-origin popup. Once a product's console is
+clean on staging, set `content_security_policy.mode = "enforce"`. A later minor will make `enforce`
+the default once every adopter has done so.
 
 ### Finding the sources a frontend needs
 

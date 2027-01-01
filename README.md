@@ -108,8 +108,8 @@ terraform validate
 terraform test
 ```
 
-Most tests are `*.tftest.hcl` files that run against mocked providers or dummy credentials. Modules that
-ship Lambda or CloudFront code can also have Python or Node tests, and
+Most tests are `*.tftest.hcl` files that run against mocked providers or dummy credentials. Modules
+that ship Lambda or CloudFront code can also have Python or Node tests, and
 [`terraform-ci.yml`](.github/workflows/terraform-ci.yml) has the exact command for each.
 
 An example names its module by registry address, so `terraform init` there needs a registry token. CI
@@ -133,7 +133,7 @@ is a major bump for the whole repo. The ruleset on `main` is managed by WebbPuls
 
 Create `modules/<name>/` with `versions.tf`, `variables.tf`, `outputs.tf`, a README and tests, and an
 example under `examples/`. Add a row to the table above and add the directory to the `terraform-lint`
-list in `terraform-ci.yml`. There is nothing to register: the registry lists every directory under
+list in `terraform-ci.yml`, unless the module needs a provider alias from its caller. There is nothing to register: the registry lists every directory under
 `modules/` of the tagged commit.
 
 ## License
