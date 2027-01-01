@@ -64,17 +64,17 @@ output "role_arn" {
 }
 
 output "worker_role_name" {
-  description = "Name of the role every worker shares, null without workers. Attach the event source's read grants to it."
+  description = "Name of the role shared by every worker that sets no role of its own, null without workers. Attach an event source's read grants to the role_name in the workers output, which is the role that worker runs as."
   value       = try(aws_iam_role.this["worker"].name, null)
 }
 
 output "worker_role_arn" {
-  description = "ARN of the role every worker shares, null without workers."
+  description = "ARN of the role shared by every worker that sets no role of its own, null without workers."
   value       = try(aws_iam_role.this["worker"].arn, null)
 }
 
 output "workers" {
-  description = "Per worker key: function_name, function_arn, alias_arn, alias_invoke_arn, version, extra_alias_arns (alias name to ARN), role_name, role_arn and log_group_name. Wire event source mappings to alias_arn or an extra alias, never the unqualified function."
+  description = "Per worker key: function_name, function_arn, alias_arn, alias_invoke_arn, version, extra_alias_arns (alias name to ARN), role_name and role_arn of the role the worker runs as, its own or the shared one, log_group_name, and http_api_integration, the fields the http-api module's integrations map needs to invoke the worker's alias. Wire event source mappings to alias_arn or an extra alias, never the unqualified function."
   value = {
     for k, w in var.workers : k => {
       function_name    = local.function_resources[k].function_name
@@ -83,9 +83,15 @@ output "workers" {
       alias_invoke_arn = local.alias_resources["${k}/${var.alias_name}"].invoke_arn
       version          = local.alias_resources["${k}/${var.alias_name}"].function_version
       extra_alias_arns = { for a in w.extra_aliases : a => local.alias_resources["${k}/${a}"].arn }
-      role_name        = aws_iam_role.this["worker"].name
-      role_arn         = aws_iam_role.this["worker"].arn
+      role_name        = aws_iam_role.this[local.functions[k].role_key].name
+      role_arn         = aws_iam_role.this[local.functions[k].role_key].arn
       log_group_name   = aws_cloudwatch_log_group.this[k].name
+      http_api_integration = {
+        lambda_function_name           = local.function_resources[k].function_name
+        lambda_invoke_arn              = local.alias_resources["${k}/${var.alias_name}"].invoke_arn
+        lambda_qualifier               = local.alias_resources["${k}/${var.alias_name}"].name
+        lambda_permission_statement_id = null
+      }
     }
   }
 }
@@ -131,12 +137,12 @@ output "settings_publisher_log_group_name" {
 }
 
 output "dynamodb_access_policy_json" {
-  description = "The policy each role's dynamodb_access renders, keyed api or worker. A role whose dynamodb_access names no table is absent."
+  description = "The policy each role's dynamodb_access renders, keyed api, worker, or worker-<key> for a worker with its own role. A role whose dynamodb_access names no table is absent."
   value       = local.dynamodb_access_policy_json
 }
 
 output "dynamodb_access_policy_arns" {
-  description = "ARN of the <role name>-dynamodb-access managed policy attached to each role, keyed api or worker. A role whose dynamodb_access names no table is absent."
+  description = "ARN of the <role name>-dynamodb-access managed policy attached to each role, keyed api, worker, or worker-<key> for a worker with its own role. A role whose dynamodb_access names no table is absent."
   value       = { for role_key, policy in aws_iam_policy.dynamodb_access : role_key => policy.arn }
 }
 

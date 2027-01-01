@@ -44,7 +44,7 @@ locals {
     {
       for k, w in var.workers : k => {
         function_name                  = coalesce(w.function_name, "${var.name}-${k}")
-        role_key                       = "worker"
+        role_key                       = w.role == null ? "worker" : "worker-${k}"
         handler                        = w.handler
         description                    = w.description
         layers                         = concat(w.web_adapter ? local.web_adapter_layers : [], var.layers)
@@ -110,7 +110,22 @@ locals {
     length(var.workers) > 0 ? {
       worker = merge(var.worker_role, { name = coalesce(var.worker_role.name, "${var.name}-worker") })
     } : {},
+    {
+      for k, w in var.workers : "worker-${k}" => merge(w.role, { name = coalesce(w.role.name, "${var.name}-worker-${k}") })
+      if w.role != null
+    },
   )
+
+  role_inputs = merge(
+    { api = "api_role", worker = "worker_role" },
+    { for k, w in var.workers : "worker-${k}" => "workers.${k}.role" if w.role != null },
+  )
+
+  role_log_function_keys = {
+    for role_key, role in local.roles : role_key => [
+      for k, f in local.functions : k if f.role_key == role_key || (role_key == "worker" && k != "api")
+    ]
+  }
 
   role_policy_attachments = merge([
     for role_key, role in local.roles : {
@@ -140,7 +155,7 @@ locals {
             Sid      = "WriteOwnLogs"
             Effect   = "Allow"
             Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-            Resource = [for k, f in local.functions : "${aws_cloudwatch_log_group.this[k].arn}:*" if f.role_key == role_key]
+            Resource = [for k in local.role_log_function_keys[role_key] : "${aws_cloudwatch_log_group.this[k].arn}:*"]
           },
         ],
         var.tracing_mode == null ? [] : [

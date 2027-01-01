@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Prefix of every name this module derives: the API function <name>-api, a worker <name>-<key>, the roles <name>-api and <name>-worker, the pruner <name>-prune, the settings publisher <name>-settings and the warm ping rule <name>-warm-ping. For example carmodpicker-production."
+  description = "Prefix of every name this module derives: the API function <name>-api, a worker <name>-<key>, the roles <name>-api, <name>-worker and <name>-worker-<key> for a worker with its own role, the pruner <name>-prune, the settings publisher <name>-settings and the warm ping rule <name>-warm-ping. For example carmodpicker-production."
   type        = string
 
   validation {
@@ -142,7 +142,8 @@ variable "workers" {
   description = <<-EOT
     Further functions built from the same artifact with their own handler, for queue or stream
     consumers and scheduled jobs, keyed by a short name. Each publishes and gets the alias_name
-    alias like the API function, runs as the shared worker role, and is pruned the same way. The
+    alias like the API function, runs as the shared worker role unless it sets its own role, and
+    is pruned the same way. The
     application owns their triggers: wire an event source mapping to the workers output's
     alias_arn. Cap an SQS consumer's concurrency on its mapping with scaling_config
     maximum_concurrency. That setting is SQS-only, so cap a Kinesis or DynamoDB stream consumer
@@ -171,6 +172,10 @@ variable "workers" {
       sqs_visibility_timeout_seconds superseded by the lambda-event-source module's per-mapping
                                      check, which covers a worker fed by several queues; still
                                      checked to be at least six times timeout when set
+      role                           run this worker as its own execution role instead of the shared
+                                     one. Same fields as worker_role, none inherited from it; its
+                                     name defaults to <name>-worker-<key>. {} gives a role with only
+                                     the logs, tracing and VPC grants. Unset keeps the shared role
   EOT
 
   type = map(object({
@@ -187,6 +192,20 @@ variable "workers" {
     description                    = optional(string)
     extra_aliases                  = optional(list(string), [])
     sqs_visibility_timeout_seconds = optional(number)
+    role = optional(object({
+      name                   = optional(string)
+      additional_policy_arns = optional(map(string), {})
+      inline_policies        = optional(map(string), {})
+      secret_arns            = optional(list(string), [])
+      kms_key_arns           = optional(list(string), [])
+      kms_via_services       = optional(list(string))
+      permissions_boundary   = optional(string)
+      dynamodb_access = optional(object({
+        read_write = optional(list(string), [])
+        read_only  = optional(list(string), [])
+        streams    = optional(list(string), [])
+      }), {})
+    }))
   }))
   default = {}
 
@@ -237,6 +256,37 @@ variable "workers" {
       w.sqs_visibility_timeout_seconds == null || try(w.sqs_visibility_timeout_seconds >= 6 * w.timeout, false)
     ])
     error_message = "A queue's visibility timeout must be at least six times its worker's timeout, or a message comes back while the first attempt still runs: ${join(", ", [for k, w in var.workers : "${k} has ${coalesce(w.sqs_visibility_timeout_seconds, 0)}s against a ${w.timeout}s timeout, needs ${6 * w.timeout}s" if w.sqs_visibility_timeout_seconds != null && try(w.sqs_visibility_timeout_seconds < 6 * w.timeout, false)])}."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for _, w in var.workers : [for _, arn in w.role.additional_policy_arns : can(regex("^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$", arn))] if w.role != null
+    ]))
+    error_message = "Every additional_policy_arns value of a worker's role must be a managed policy ARN, arn:aws:iam::<account or aws>:policy/<name>."
+  }
+
+  validation {
+    condition = alltrue([
+      for _, w in var.workers : w.role.kms_via_services == null || try(length(w.role.kms_via_services) > 0 && alltrue([for service in w.role.kms_via_services : can(regex("^[a-z0-9-]+$", service))]), false) if w.role != null
+    ])
+    error_message = "A worker role's kms_via_services must be null or a non-empty list of service prefixes such as secretsmanager, dynamodb or s3, without the region or amazonaws.com."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for _, w in var.workers : [
+        for arn in concat(w.role.dynamodb_access.read_write, w.role.dynamodb_access.read_only, w.role.dynamodb_access.streams) :
+        can(regex("^arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$", arn))
+      ] if w.role != null
+    ]))
+    error_message = "Every dynamodb_access entry of a worker's role must be a table ARN of the form arn:aws:dynamodb:<region>:<account>:table/<name>. Pass the table itself, not an index or stream ARN: the module adds /index/* and /stream/* for you."
+  }
+
+  validation {
+    condition = length(distinct([for k, w in var.workers : coalesce(w.role.name, "${var.name}-worker-${k}") if w.role != null])) == length([for _, w in var.workers : w if w.role != null]) && alltrue([
+      for k, w in var.workers : !contains([coalesce(var.api_role.name, "${var.name}-api"), coalesce(var.worker_role.name, "${var.name}-worker")], coalesce(w.role.name, "${var.name}-worker-${k}")) if w.role != null
+    ])
+    error_message = "Each worker's role needs a name of its own, different from every other worker's role and from the api and shared worker roles. To share a role between workers, leave role unset and use worker_role."
   }
 }
 
@@ -300,7 +350,7 @@ variable "api_role" {
 }
 
 variable "worker_role" {
-  description = "The role every worker shares, created when workers is not empty. Same fields as api_role, dynamodb_access included; its name defaults to <name>-worker."
+  description = "The role shared by every worker that sets no role of its own, created when workers is not empty. Same fields as api_role, dynamodb_access included; its name defaults to <name>-worker."
   type = object({
     name                   = optional(string)
     additional_policy_arns = optional(map(string), {})
@@ -337,7 +387,7 @@ variable "worker_role" {
 }
 
 variable "tracing_mode" {
-  description = "X-Ray tracing mode, Active or PassThrough, for every function. Null, the default, leaves the block out, which the service reads as PassThrough. When set, both roles get xray:PutTraceSegments, PutTelemetryRecords, GetSamplingRules and GetSamplingTargets."
+  description = "X-Ray tracing mode, Active or PassThrough, for every function. Null, the default, leaves the block out, which the service reads as PassThrough. When set, every execution role gets xray:PutTraceSegments, PutTelemetryRecords, GetSamplingRules and GetSamplingTargets."
   type        = string
   default     = null
 
@@ -348,7 +398,7 @@ variable "tracing_mode" {
 }
 
 variable "vpc_config" {
-  description = "Run every function in a VPC. Null, the default, leaves them outside one. When set, both roles get the network interface actions of AWSLambdaVPCAccessExecutionRole inline, before the functions are created."
+  description = "Run every function in a VPC. Null, the default, leaves them outside one. When set, every execution role gets the network interface actions of AWSLambdaVPCAccessExecutionRole inline, before the functions are created."
   type = object({
     subnet_ids         = list(string)
     security_group_ids = list(string)

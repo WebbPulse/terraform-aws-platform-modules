@@ -379,12 +379,52 @@ own `handler`, `timeout` (up to 900 s), `memory_size`, `ephemeral_storage_size` 
 `environment_variables`, which merge over the top-level ones unless `inherit_api_environment` is false, which gives the worker only its own plus the Web Adapter variables when `web_adapter` is true, for a worker that would otherwise cross the 4 KB limit. Each gets the `live` alias, plus one
 alias per entry in `extra_aliases`. Every alias is kept on the same version as `live`: by the deploy
 step under `ci` delivery, and by Terraform under `terraform`. Each worker is pruned like the API
-function. Every worker runs as the one shared `<name>-worker` role.
+function. A worker runs as the shared `<name>-worker` role unless it sets `role`.
 
 The application owns the triggers. Point an event source mapping at the `workers` output's
 `alias_arn`, or at a value in its `extra_alias_arns` when a stream consumer needs its own qualifier.
-Do not point it at the unqualified function. Grant the event source's read actions to
-`worker_role_name`.
+Do not point it at the unqualified function. Grant the event source's read actions to the worker's
+`role_name` in the same output.
+
+### A role of its own
+
+Set `role` on a worker whose grants must stay separate from the other workers'. It takes the same
+fields as `worker_role` and inherits none of them; `role = {}` gives only the logs, tracing
+and VPC grants. The name defaults to `<name>-worker-<key>`.
+
+```hcl
+workers = {
+  events = { handler = "app.worker.handler" }
+
+  integrations = {
+    handler     = "integrations.sh"
+    web_adapter = true
+    role = {
+      secret_arns     = [aws_secretsmanager_secret.integrations.arn]
+      dynamodb_access = { read_write = [local.integrations_table_arn], read_only = [local.users_table_arn] }
+    }
+  }
+}
+```
+
+An HTTP worker goes straight into http-api:
+
+```hcl
+integrations = {
+  backend      = module.api_lambda.http_api_integration
+  integrations = module.api_lambda.workers["integrations"].http_api_integration
+}
+```
+
+A policy that names one of this module's own outputs, such as an invoke grant on another worker's
+`extra_alias_arns`, cannot be passed back in through `role`: that is a cycle. Build the ARN from the
+function name, or attach an `aws_iam_role_policy` to `workers["<key>"].role_name`.
+
+Moving an existing worker onto its own role under `ci` delivery changes `$LATEST` only. The live
+version keeps running as the shared role until the next deploy, or until the settings publisher runs
+in the same apply. So add `role` first, and remove the grants from `worker_role` only after that
+version is live. The shared role stays, with log write on every worker's log group, even when every
+worker has its own.
 
 Concurrency:
 
@@ -407,16 +447,17 @@ that several queues may feed; it still fails the plan under six times `timeout` 
 
 ### Execution roles
 
-The module creates two roles that trust `lambda.amazonaws.com`. One is `<name>-api` (`api_role.name`
+The module creates roles that trust `lambda.amazonaws.com`. One is `<name>-api` (`api_role.name`
 overrides it) for the API function. It may carry several domains' permissions at once. The other is
-`<name>-worker` (`worker_role.name`), shared by every worker and created only when `workers` is not
-empty.
+`<name>-worker` (`worker_role.name`), shared by every worker without a `role` and created only when
+`workers` is not empty. Each worker with a `role` adds `<name>-worker-<key>` (`role.name`). Below,
+`<role>` is `api_role`, `worker_role` or a worker's `role`.
 
 Each role gets one inline policy, `lambda-api-runtime`, with exactly:
 
 | Statement | Actions | Resource | When |
 | --- | --- | --- | --- |
-| `WriteOwnLogs` | `logs:CreateLogStream`, `logs:PutLogEvents` | the role's own functions' log groups, `:*` | always |
+| `WriteOwnLogs` | `logs:CreateLogStream`, `logs:PutLogEvents` | the log groups of the role's functions, `:*`; the shared worker role covers every worker's | always |
 | `WriteTraces` | `xray:PutTraceSegments`, `xray:PutTelemetryRecords`, `xray:GetSamplingRules`, `xray:GetSamplingTargets` | `*` | `tracing_mode` set |
 | `ManageVpcNetworkInterfaces` | `ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeSubnets`, `ec2:DeleteNetworkInterface`, `ec2:AssignPrivateIpAddresses`, `ec2:UnassignPrivateIpAddresses` | `*` | `vpc_config` set |
 | `ReadSecrets` | `secretsmanager:GetSecretValue` | `<role>.secret_arns` | list not empty |
@@ -447,13 +488,14 @@ Anything else the application needs goes on the role:
 The API role serves every domain at once, so pass the union of the domains' tables. A table one
 domain writes and another reads is granted `read_write` only, and duplicates collapse, so
 `flatten([for d in local.domains : d.tables])` needs no cleanup. A worker whose
-`lambda-event-source` mapping reads a stream needs that stream in `worker_role.dynamodb_access.streams`,
+`lambda-event-source` mapping reads a stream needs that stream in `dynamodb_access.streams` of the role it runs as,
 granted in an apply before the mapping moves onto it. Moving off a hand written table policy, add
 `dynamodb_access` in one apply and drop the old policy in the next, so the role is never without
 its grant.
 
-The functions are created after every grant, so a VPC function's network permission exists before
-`CreateFunction` checks it.
+The functions are created and updated after every grant, managed policies and `dynamodb_access`
+included. A VPC function's network permission therefore exists before `CreateFunction` checks it, and
+anything that references an alias output waits for the grants of the role behind it.
 
 ### The deploy role: building (`AWS_DEPLOY_ROLE_ARN`)
 
@@ -689,7 +731,7 @@ entirely, or `warm_ping = false` to turn it off.
 | `lambda_permission_statement_id` | Statement id passed to http-api in `http_api_integration`; null lets http-api derive one | `null` |
 | `workers` | Map of worker functions; see the shape below | `{}` |
 | `api_role` | API role: `name`, `additional_policy_arns`, `inline_policies`, `secret_arns`, `kms_key_arns`, `kms_via_services`, `permissions_boundary`, `dynamodb_access` | `{}` |
-| `worker_role` | Shared worker role, same fields | `{}` |
+| `worker_role` | Role of every worker without a `role` of its own, same fields | `{}` |
 | `tracing_mode` | `Active`, `PassThrough`, or null to omit the block; set adds the X-Ray grants | `null` |
 | `vpc_config` | `{ subnet_ids, security_group_ids }` for every function; set adds the ENI grants | `null` |
 | `log_retention_days` | Retention of every log group the module creates | `14` |
@@ -729,6 +771,7 @@ workers = map(object({
   description                    = optional(string)
   extra_aliases                  = optional(list(string), [])
   sqs_visibility_timeout_seconds = optional(number)          # superseded by lambda-event-source; checked >= 6 x timeout
+  role                           = optional(object({ ... })) # own role, same fields as worker_role; unset: shared role
 }))
 ```
 
@@ -750,10 +793,10 @@ workers = map(object({
 | `role_arn` | API role ARN |
 | `worker_role_name` | Shared worker role name, null without workers |
 | `worker_role_arn` | Shared worker role ARN, null without workers |
-| `workers` | Per key: `function_name`, `function_arn`, `alias_arn`, `alias_invoke_arn`, `version`, `extra_alias_arns`, `role_name`, `role_arn`, `log_group_name` |
+| `workers` | Per key: `function_name`, `function_arn`, `alias_arn`, `alias_invoke_arn`, `version`, `extra_alias_arns`, `role_name` and `role_arn` (the role it runs as), `log_group_name`, `http_api_integration` |
 | `deploy_targets` | Function name to the alias names the deploy step moves |
 | `deploy_policy_json` | The deploy step's policy |
-| `dynamodb_access_policy_json` | The policy each role's `dynamodb_access` renders, keyed `api` or `worker`; a role with none is absent |
+| `dynamodb_access_policy_json` | The policy each role's `dynamodb_access` renders, keyed `api`, `worker`, or `worker-<key>` for a worker with its own role; a role with none is absent |
 | `dynamodb_access_policy_arns` | ARN of each role's `<role name>-dynamodb-access` managed policy, keyed the same way |
 | `canary` | `{ application_name, deployment_group_name, deployment_config_name, function_name, alias_name, alarm_names }` for the deploy job, null when `canary_enabled` is off |
 | `warm_ping_rule_arn` | Warm ping rule ARN, null when `warm_ping` is off |
