@@ -7,6 +7,21 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.111.0
+
+Targets 2.111.0.
+
+### `spa-frontend`: cache the canonical redirect for five minutes
+
+The canonical-host 301 now sends `Cache-Control: max-age=300` (PLAT-976). It sent none, so a browser
+could keep it indefinitely and loop between two hosts once a product switched its canonical host, as
+CarModPicker's did (CAR-189).
+
+**Plan change:** the CloudFront function code updates in place for each consumer whose
+`viewer_request_function` has a `www` or `apex` canonical host, or the `staging-access-gate` function
+where a gate wraps the handler. Status and Location are unchanged. A consumer with `redirect_marker`
+set, or with `canonical_host = "none"`, sees no change.
+
 ## 2.110.0
 
 Targets 2.110.0.
@@ -38,21 +53,8 @@ it, and only with the session tag `org_id` and no other tag. It then reaches onl
 
 ## 2.108.0
 
-Targets 2.108.0.
-
-### `lambda-api`: publish a settings-only change in the apply
-
-**No plan change** for an existing consumer (PLAT-696). Under `ci` delivery Terraform updates
-`$LATEST` only, so a changed environment variable, memory size or timeout did not serve until the
-next deploy published a version. The new `publish_settings_changes` input, `bool` defaulting to
-`false`, makes the apply publish a version and move the aliases itself.
-
-A consumer that opts in gets a `<name>-settings` function with its role, policy and log group, and one
-`aws_lambda_invocation` per function. It publishes only when `$LATEST` holds the code the aliases
-already serve, waits up to five minutes for a running deploy or canary, and checks the API version's
-health before it serves. If it cannot publish, the apply fails and the aliases do not move. The live
-code picks up the new settings, so remove a variable only after the code that reads it is gone.
-`settings_publisher_function_name` overrides the name.
+`lambda-api`: the new `publish_settings_changes` input, `false` by default, makes the apply publish a
+version and move the aliases when only settings changed (PLAT-696). No plan change.
 
 ## 2.107.0
 
