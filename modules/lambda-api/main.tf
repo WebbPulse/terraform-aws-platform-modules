@@ -89,6 +89,7 @@ resource "aws_lambda_function" "ci_managed" {
     aws_iam_role_policy.runtime,
     aws_iam_role_policy.inline,
     aws_iam_role_policy_attachment.additional,
+    aws_iam_role_policy_attachment.dynamodb_access,
   ]
 }
 
@@ -171,6 +172,7 @@ resource "aws_lambda_function" "terraform_managed" {
     aws_iam_role_policy.runtime,
     aws_iam_role_policy.inline,
     aws_iam_role_policy_attachment.additional,
+    aws_iam_role_policy_attachment.dynamodb_access,
   ]
 }
 

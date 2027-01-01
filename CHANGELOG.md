@@ -7,6 +7,25 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.112.0
+
+Targets 2.112.0.
+
+### `lambda-api`: give a worker its own execution role
+
+**No plan change** for an existing consumer (PLAT-917). A `workers` entry takes an optional `role` with
+the same fields as `worker_role`. That worker then runs as `<name>-worker-<key>`, which inherits nothing
+from the shared role. Unset, it keeps the shared role at its current address.
+
+`workers[<key>].role_name` and `role_arn` report the role the worker runs as, and the new
+`workers[<key>].http_api_integration` goes straight into http-api's `integrations` map. Functions now
+also wait for the `dynamodb_access` policy attachment, so an event source mapping that moves to an
+alias finds its stream grant in place. That changes the order of an apply, not its plan. A root that
+re-exports the whole `workers` map shows the new field as an output change.
+
+Under `ci` delivery an existing worker's live version runs as the shared role until the next publish,
+so remove grants from `worker_role` only after that.
+
 ## 2.110.0
 
 Targets 2.110.0.
@@ -38,21 +57,8 @@ it, and only with the session tag `org_id` and no other tag. It then reaches onl
 
 ## 2.108.0
 
-Targets 2.108.0.
-
-### `lambda-api`: publish a settings-only change in the apply
-
-**No plan change** for an existing consumer (PLAT-696). Under `ci` delivery Terraform updates
-`$LATEST` only, so a changed environment variable, memory size or timeout did not serve until the
-next deploy published a version. The new `publish_settings_changes` input, `bool` defaulting to
-`false`, makes the apply publish a version and move the aliases itself.
-
-A consumer that opts in gets a `<name>-settings` function with its role, policy and log group, and one
-`aws_lambda_invocation` per function. It publishes only when `$LATEST` holds the code the aliases
-already serve, waits up to five minutes for a running deploy or canary, and checks the API version's
-health before it serves. If it cannot publish, the apply fails and the aliases do not move. The live
-code picks up the new settings, so remove a variable only after the code that reads it is gone.
-`settings_publisher_function_name` overrides the name.
+`lambda-api`: the new `publish_settings_changes` input, `false` by default, publishes a settings-only
+change and moves the aliases in the apply under `ci` delivery (PLAT-696). No plan change unless it is set.
 
 ## 2.107.0
 
