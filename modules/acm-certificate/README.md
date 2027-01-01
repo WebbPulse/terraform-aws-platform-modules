@@ -11,7 +11,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm
 ```hcl
 module "site_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "~> 1.6"
+  version = "~> 2.0"
 
   providers = {
     aws         = aws.us_east_1

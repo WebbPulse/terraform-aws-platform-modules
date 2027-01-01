@@ -11,7 +11,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/dyn
 ```hcl
 module "dynamodb" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/dynamodb-tables"
-  version = "~> 1.6"
+  version = "~> 2.0"
 
   name_prefix = local.prefix
 

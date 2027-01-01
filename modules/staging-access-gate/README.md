@@ -10,7 +10,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sta
 ```hcl
 module "gate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "~> 1.0"
+  version = "~> 2.0"
 
   name             = "example-staging"
   cookie_domain    = "staging.example.com"

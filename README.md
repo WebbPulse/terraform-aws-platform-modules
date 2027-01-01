@@ -1,28 +1,32 @@
 # terraform-aws-platform-modules
 
-The shared Terraform modules behind every WebbPulse application estate. One repository, one
-semver tag, many submodules. Each semver tag is published as `platform-modules/aws` to the
-WebbPulse module registry at `terraform.webbpulse.com`.
-[WebbPulse-Platform](https://github.com/WebbPulse/WebbPulse-Platform) owns this repository.
+Reusable Terraform modules for running web products on AWS: HTTP APIs on Lambda, single-page
+frontends on CloudFront, DynamoDB tables, sign-in, secrets, email, alarms, CI deploy roles and more.
+Every [WebbPulse](https://github.com/WebbPulse) product builds its infrastructure from them, so a
+fix to a shared pattern is written once.
+
+It is one repository with one semver tag and many submodules. Each tag is published as
+`platform-modules/aws` to the WebbPulse module registry at `terraform.webbpulse.com`, which needs a
+token. [WebbPulse-Platform](https://github.com/WebbPulse/WebbPulse-Platform) owns this repository.
 
 ## Consuming a module
 
 ```hcl
 module "gate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
-  version = "~> 1.0"
+  version = "~> 2.0"
   # ...
 }
 ```
 
-The `version` constraint applies to the whole repository: a tag covers every submodule. Consumers
-pin `~> MAJOR.0` and pick up minor and patch releases on their next plan. That coupling is
-deliberate. The application repositories are meant to be near-identical, so a fix to a shared
-pattern should reach all of them, and the place to notice a behavior change is the plan.
+The `version` constraint applies to the whole repository: a tag covers every submodule. A
+two-segment constraint such as `~> 2.0` or `~> 2.60` floats across the rest of 2.x, so it picks up
+every later minor release on the next plan. The examples in the module READMEs are written that way.
+Write `~> 2.60.0` to hold a minor and take patch releases only.
 
-A two-segment constraint such as `~> 1.1` or `~> 1.3` floats across all of 1.x, so it picks up
-every later minor release, not just patches on that minor. That is what the module READMEs
-intend. Write `~> 1.3.0` instead to hold a minor and take patch releases only.
+The WebbPulse products pin an exact version on each module block instead, such as `2.104.0`, and
+move it in a pull request. Different modules in one product can therefore sit on different releases,
+and the plan on that pull request is the place to notice a behavior change.
 
 [`CHANGELOG.md`](CHANGELOG.md) records what each release changed and, for a minor, whether an
 existing consumer's plan stays empty.
@@ -71,27 +75,67 @@ application's resources, is in the git history and in `CHANGELOG.md`.
 ## Layout
 
 ```
-modules/<name>/         one module per directory: *.tf, README.md, and any runtime code it ships
-examples/<name>-<case>/ runnable consumer examples, shown by the registry
-versions.tf             the root module; empty on purpose until the composite exists
+modules/<name>/         one module per directory: *.tf, README.md, tests, and any runtime code it ships
+examples/<name>-<case>/ consumer examples, validated in CI and shown by the registry
+shared/                 code more than one module packages, such as the identity authorizer Lambda
+versions.tf             the root module; it declares no resources
+.github/scripts/        the CI helpers that pick the affected modules and repoint examples at a checkout
 ```
 
-Each module directory is self-contained: its own `versions.tf`, its own README with inputs and
-outputs, its own tests. A module that composes others, such as `status-page`, references its
-siblings by relative path (`../spa-frontend`), which resolves inside the one registry package a tag
-publishes, so a consumer always gets the siblings from the same release. CI's affected-module
-resolver follows those paths, so changing a sibling also tests every module that embeds it.
+Each module directory has its own `versions.tf`, its own README with inputs and outputs, and its own
+tests. A module that composes others, such as `status-page`, references its siblings by relative path
+(`../spa-frontend`), and `http-api` and `staging-access-gate` read the authorizer from `shared/` the
+same way. Those paths resolve inside the one registry package a tag publishes, so a consumer always
+gets the siblings from the same release. CI's affected-module resolver follows those paths, so
+changing a sibling also tests every module that embeds it.
+
+The module READMEs are written by hand. Change the inputs and outputs tables in the same pull request
+as the variables and outputs.
+
+## Testing
+
+CI runs on every pull request and ends in the required check `all-checks-passed`. It checks
+formatting, validates and tests the modules and examples a change affects, and runs the shared
+Terraform lint, dependency pin, workflow lint and code standards checks.
+
+To check one module locally, with no AWS credentials or registry token:
+
+```bash
+terraform fmt -recursive -check
+cd modules/sqs-queue
+terraform init -backend=false
+terraform validate
+terraform test
+```
+
+Most tests are `*.tftest.hcl` files that run against mocked providers or dummy credentials. Modules that
+ship Lambda or CloudFront code can also have Python or Node tests, and
+[`terraform-ci.yml`](.github/workflows/terraform-ci.yml) has the exact command for each.
+
+An example names its module by registry address, so `terraform init` there needs a registry token. CI
+avoids that by running `python3 .github/scripts/local_module_override.py examples/<name> .` first.
+That script rewrites the example's files in place to point at the checkout, so do not commit its
+output.
 
 ## Releasing
 
-1. Merge to `main` through a pull request. The ruleset on `main` is managed by WebbPulse-Platform.
-2. Tag the merge commit with the next semver, `v1.2.3`, and push the tag. The registry ingests it
-   within a minute.
-3. Semver rules apply across the repository. Removing or renaming a module input or output in any
-   submodule is a major bump for the whole repo.
+1. Title the pull request `<KEY-N>: <sentence>, release X.Y.Z` and add a `CHANGELOG.md` entry for
+   that version.
+2. Merge it to `main`. [`release.yml`](.github/workflows/release.yml) reads the version from the
+   commit subject and tags that commit `vX.Y.Z` through the WebbPulse Release GitHub App. Nobody
+   pushes a tag by hand. A commit without the suffix releases nothing.
+3. The registry ingests the new tag.
+
+Semver applies across the repository: removing or renaming a module input or output in any submodule
+is a major bump for the whole repo. The ruleset on `main` is managed by WebbPulse-Platform.
 
 ## Adding a module
 
-Create `modules/<name>/` with `versions.tf`, `variables.tf`, `outputs.tf`, a README, and an
-example under `examples/`. Add a row to the table above. Tag. There is nothing to register: the
-registry lists every directory under `modules/` of the tagged commit.
+Create `modules/<name>/` with `versions.tf`, `variables.tf`, `outputs.tf`, a README and tests, and an
+example under `examples/`. Add a row to the table above and add the directory to the `terraform-lint`
+list in `terraform-ci.yml`. There is nothing to register: the registry lists every directory under
+`modules/` of the tagged commit.
+
+## License
+
+Source available under the [PolyForm Strict License 1.0.0](LICENSE). It is not open source.

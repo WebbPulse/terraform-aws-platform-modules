@@ -11,7 +11,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lam
 ```hcl
 module "lambda_artifacts" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-artifacts-bucket"
-  version = "~> 1.6"
+  version = "~> 2.0"
 
   bucket = "example-production-lambda-artifacts"
 

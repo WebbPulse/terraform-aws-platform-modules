@@ -11,7 +11,7 @@ Consumed as `terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ecr
 ```hcl
 module "registry" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ecr-repository"
-  version = "~> 1.8"
+  version = "~> 2.0"
 
   name_prefix = "example-production"
 
