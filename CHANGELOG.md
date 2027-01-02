@@ -7,6 +7,27 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.113.0
+
+Targets 2.113.0.
+
+### `api-cost-breaker`: close an API that takes far too many requests
+
+**New module, no plan change** for existing consumers (PLAT-1153). It closes one HTTP or WebSocket API
+when its request count passes a trip point (by default 15,000 in one minute or 25,000 in five) or a
+monthly limit that each consumer sets, and alerts an existing SNS topic. It also alerts at 50% and 80% of
+that limit, or at the `warning_percentages` a consumer picks. After a trip the API reopens by
+itself in 15 minutes, then 60, then 240 for every later trip within 24 hours, which also sends its own
+alert. Past the monthly limit the API stays closed until the next month. Raising `reopen_generation` in
+Terraform reopens a closed API early, once. Routes in `protected_routes` keep working at their own limit.
+
+The function reserves one Lambda execution, so an account whose concurrency limit is still 10 needs a
+quota increase before it can adopt this.
+
+To adopt it, move the stage's throttles to this module and pass its `throttling_rate_limit`,
+`throttling_burst_limit` and `route_settings` outputs to `http-api`. The outputs follow the breaker's
+state, so an apply while the API is closed does not reopen it.
+
 ## 2.112.0
 
 Targets 2.112.0.
@@ -41,19 +62,8 @@ fails logs `spam_rules_failed` and the message is still forwarded. There is no n
 
 ## 2.109.0
 
-Targets 2.109.0.
-
-### `tenant-foundation`: opt-in tenant-access role confined to one org
-
-**No plan change** for an existing consumer (PLAT-244). The new `tenant_access_role` input, `null` by
-default, creates `<product>-<environment>-tenant-access`. The roles in `trusted_role_names` may assume
-it, and only with the session tag `org_id` and no other tag. It then reaches only that org's items in
-`table_arns`, its objects under `<org_prefix><org_id>/` in each bucket, its own KEKs (read only), and
-`kms:Decrypt` on the pooled key under its own `org_id` and the product's encryption context.
-
-`org_prefix` is set per bucket and defaults to `orgs/`; Flagvane's snapshots use `snapshots/v1/`.
-`read_only = true` drops the item and object writes. New outputs: `tenant_access_role_arn` and
-`tenant_access_role_name`.
+`tenant-foundation`: the new `tenant_access_role` input, `null` by default, creates a role confined to
+the one org named in its `org_id` session tag (PLAT-244). No plan change unless it is set.
 
 ## 2.108.0
 

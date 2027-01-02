@@ -324,14 +324,15 @@ def test_the_node_flag_follows_its_module(repo: Path) -> None:
     assert run(repo, base, head)["node"] == "true"
 
 
-def test_the_python_flag_follows_its_module(repo: Path) -> None:
-    """The pytest suite belongs to ses-forwarder and runs only when it is affected."""
+@pytest.mark.parametrize("module", ["api-cost-breaker", "ses-forwarder"])
+def test_the_python_flag_follows_its_modules(repo: Path, module: str) -> None:
+    """The pytest suites run only when a module that ships Python is affected."""
     (repo / ".git" / "info" / "exclude").write_text("outputs.txt\nsummary.md\n", encoding="utf-8")
     base, head = commit(
         repo,
         {
-            "modules/ses-forwarder/main.tf": 'resource "null_resource" "a" {}\n',
-            "modules/ses-forwarder/tests/basic.tftest.hcl": 'run "ok" {\n  command = plan\n}\n',
+            f"modules/{module}/main.tf": 'resource "null_resource" "a" {}\n',
+            f"modules/{module}/tests/basic.tftest.hcl": 'run "ok" {\n  command = plan\n}\n',
         },
     )
     result = run(repo, base, head)
@@ -341,7 +342,7 @@ def test_the_python_flag_follows_its_module(repo: Path) -> None:
     base, head = commit(repo, {"modules/http-api/main.tf": "# changed\n"})
     assert run(repo, base, head)["python"] == "false"
 
-    base, head = commit(repo, {"modules/ses-forwarder/lambda/forwarder/forwarder.py": "# changed\n"})
+    base, head = commit(repo, {f"modules/{module}/lambda/source.py": "# changed\n"})
     assert run(repo, base, head)["python"] == "true"
 
 
