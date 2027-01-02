@@ -40,8 +40,8 @@ FULL_PATHS = (
 NODE_MODULE = "staging-access-gate"
 """The one module carrying a node suite alongside its terraform tests."""
 
-PYTHON_MODULE = "ses-forwarder"
-"""The one module carrying a pytest suite alongside its terraform tests."""
+PYTHON_MODULES = frozenset({"api-cost-breaker", "ses-forwarder"})
+"""The modules carrying a pytest suite alongside its terraform tests."""
 
 RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.{1,2}/[^"]*)"\s*$')
 """A module block pointing at a local directory rather than the registry."""
@@ -379,7 +379,7 @@ def select_directories(
         validate=validate,
         tests=tests,
         node=NODE_MODULE in affected,
-        python=PYTHON_MODULE in affected,
+        python=not PYTHON_MODULES.isdisjoint(affected),
     )
 
 

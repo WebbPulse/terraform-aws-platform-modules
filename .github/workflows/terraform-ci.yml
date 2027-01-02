@@ -277,7 +277,7 @@ jobs:
         run: node test/run.js
 
   python-tests:
-    name: python tests ses-forwarder
+    name: python tests
     needs: resolve
     if: needs.resolve.outputs.python == 'true'
     runs-on: ubuntu-latest
@@ -292,8 +292,12 @@ jobs:
           version: "0.12.10"
           python-version: "3.13"
 
-      - name: pytest test
+      - name: pytest ses-forwarder
         working-directory: modules/ses-forwarder
+        run: uvx pytest@9.2.0 -q -p no:cacheprovider test
+
+      - name: pytest api-cost-breaker
+        working-directory: modules/api-cost-breaker
         run: uvx pytest@9.2.0 -q -p no:cacheprovider test
 
   identity-authorizer-tests:
@@ -326,6 +330,7 @@ jobs:
       working-directories: examples/*
       module-directories: >-
         modules/api-alarms
+        modules/api-cost-breaker
         modules/app-baseline
         modules/app-secrets
         modules/codeartifact
