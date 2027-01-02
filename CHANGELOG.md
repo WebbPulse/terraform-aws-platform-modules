@@ -7,6 +7,17 @@ authoritative record for them.
 
 An entry marked **no plan change** is one an existing consumer can take without reviewing a diff.
 
+## 2.114.0
+
+Targets 2.114.0.
+
+### `s3-download-cutoff`: pause signed downloads that pass a limit
+
+**No plan change** for an existing consumer (PLAT-1162). New module. It counts one bucket's downloads from
+a CloudTrail trail of its own and, past a limit, attaches a deny policy for signed downloads to the roles
+that read the bucket, then stops the trail. Uploads and the application's own reads keep working. A pause
+lifts only when `reopen_generation` is raised.
+
 ## 2.113.0
 
 Targets 2.113.0.

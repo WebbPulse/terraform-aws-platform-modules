@@ -300,6 +300,10 @@ jobs:
         working-directory: modules/api-cost-breaker
         run: uvx pytest@9.2.0 -q -p no:cacheprovider test
 
+      - name: pytest s3-download-cutoff
+        working-directory: modules/s3-download-cutoff
+        run: uvx pytest@9.2.0 -q -p no:cacheprovider test
+
   identity-authorizer-tests:
     name: identity authorizer tests
     runs-on: ubuntu-latest
@@ -348,6 +352,7 @@ jobs:
         modules/lambda-placeholder-package
         modules/operator-config
         modules/s3-bucket
+        modules/s3-download-cutoff
         modules/ses-forwarder
         modules/ses-identity
         modules/spa-frontend

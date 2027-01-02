@@ -324,7 +324,7 @@ def test_the_node_flag_follows_its_module(repo: Path) -> None:
     assert run(repo, base, head)["node"] == "true"
 
 
-@pytest.mark.parametrize("module", ["api-cost-breaker", "ses-forwarder"])
+@pytest.mark.parametrize("module", ["api-cost-breaker", "s3-download-cutoff", "ses-forwarder"])
 def test_the_python_flag_follows_its_modules(repo: Path, module: str) -> None:
     """The pytest suites run only when a module that ships Python is affected."""
     (repo / ".git" / "info" / "exclude").write_text("outputs.txt\nsummary.md\n", encoding="utf-8")
