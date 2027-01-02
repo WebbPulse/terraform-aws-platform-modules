@@ -40,7 +40,7 @@ FULL_PATHS = (
 NODE_MODULE = "staging-access-gate"
 """The one module carrying a node suite alongside its terraform tests."""
 
-PYTHON_MODULES = frozenset({"api-cost-breaker", "ses-forwarder"})
+PYTHON_MODULES = frozenset({"api-cost-breaker", "s3-download-cutoff", "ses-forwarder"})
 """The modules carrying a pytest suite alongside its terraform tests."""
 
 RELATIVE_SOURCE_RE = re.compile(r'^\s*source\s*=\s*"(\.{1,2}/[^"]*)"\s*$')
